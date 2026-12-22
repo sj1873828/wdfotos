@@ -591,7 +591,7 @@ class MainActivity : Activity() {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val width = (parent.width - dp(16) - dp(4) * (cols - 1)) / cols
                 val cell = thumbCell(items[position], width, width)
-                cell.layoutParams = GridView.LayoutParams(width, width)
+                cell.layoutParams = android.widget.AbsListView.LayoutParams(width, width)
                 return cell
             }
         }
