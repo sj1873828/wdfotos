@@ -200,7 +200,7 @@ class ViewerActivity : Activity() {
         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
     )
 
-    private fun sideArrow(symbol: String, gravity: Int, onClick: () -> Unit): View =
+    private fun sideArrow(symbol: String, sideGravity: Int, onClick: () -> Unit): View =
         TextView(this).apply {
             text = symbol
             textSize = 40f
@@ -212,7 +212,7 @@ class ViewerActivity : Activity() {
         }.also { arrow ->
             arrow.layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, gravity
+                ViewGroup.LayoutParams.WRAP_CONTENT, sideGravity
             )
         }
 
