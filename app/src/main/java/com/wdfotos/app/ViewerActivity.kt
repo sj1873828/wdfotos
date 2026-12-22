@@ -209,7 +209,8 @@ class ViewerActivity : Activity() {
             setPadding(dp(10), dp(18), dp(10), dp(18))
             isClickable = true
             setOnClickListener { onClick() }
-            layoutParams = FrameLayout.LayoutParams(
+        }.also { arrow ->
+            arrow.layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, gravity
             )
