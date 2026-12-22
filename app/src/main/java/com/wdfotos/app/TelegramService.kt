@@ -417,9 +417,28 @@ object TelegramService {
         )
         val downloaded = File(path)
         val outDir = File(context.cacheDir, "telegram_open").apply { mkdirs() }
-        val safeName = entry.name.ifEmpty { "telegram.bin" }
+        // Nombre único por mensaje y con la extensión real: si el
+        // descifrado queda como .bin o sin extensión, VideoView no
+        // reconoce el vídeo y no reproduce. La extensión sale del
+        // nombre original o del MIME guardado en el índice.
+        var safeName = entry.name.ifEmpty { "telegram" }
             .replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val outFile = File(outDir, safeName)
+        val videoExts = setOf("mp4", "mov", "mkv", "webm", "avi", "m4v", "3gp")
+        val imageExts = setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "heif")
+        val currentExt = safeName.substringAfterLast('.', "").lowercase()
+        val mimeExt = (entry.mimeType ?: "").substringAfter('/', "")
+            .substringBefore(';').lowercase()
+        val wantedExt = when {
+            entry.isVideo && currentExt !in videoExts ->
+                if (mimeExt in videoExts) mimeExt else "mp4"
+            !entry.isVideo && currentExt !in imageExts && mimeExt in imageExts ->
+                mimeExt
+            else -> null
+        }
+        if (wantedExt != null) {
+            safeName = safeName.substringBeforeLast('.', safeName) + "." + wantedExt
+        }
+        val outFile = File(outDir, "${messageId}_$safeName")
         if (WdfCrypto.isWdf1(WdfCrypto.head(downloaded))) {
             val password = TelegramSettings.encryptionPassword(context)
             if (password.isEmpty()) {

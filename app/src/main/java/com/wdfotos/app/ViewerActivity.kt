@@ -78,6 +78,8 @@ class ViewerActivity : Activity() {
     private var index = 0
     private var videoView: VideoView? = null
     private var loadToken = 0
+    private var touchDownX = 0f
+    private var touchDownY = 0f
 
     private fun currentPages(): List<ViewerPage> {
         if (pages.isNotEmpty()) return pages
@@ -329,10 +331,27 @@ class ViewerActivity : Activity() {
                     player.isLooping = false
                     start()
                 }
-                setOnErrorListener { _, _, _ ->
+                setOnErrorListener { _, what, extra ->
+                    // Códec no soportado por el reproductor interno:
+                    // ofrecer abrirlo con un reproductor externo.
                     Toast.makeText(
-                        this@ViewerActivity, R.string.error_open, Toast.LENGTH_SHORT
+                        this@ViewerActivity,
+                        getString(R.string.error_open) + " ($what/$extra)",
+                        Toast.LENGTH_LONG
                     ).show()
+                    try {
+                        val external = Intent(Intent.ACTION_VIEW).apply {
+                            val shareUri = if (uri.scheme == "file") {
+                                ShareProvider.uriFor(java.io.File(uri.path ?: ""))
+                            } else {
+                                uri
+                            }
+                            setDataAndType(shareUri, page.mime)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(external)
+                    } catch (e: Exception) {
+                    }
                     true
                 }
             }
@@ -416,6 +435,35 @@ class ViewerActivity : Activity() {
                 else -> false
             }
         }
+    }
+
+    // Swipe izquierda/derecha también sobre vídeo: anterior/siguiente
+    // sin romper los controles (se ignora la zona inferior del
+    // controlador y la cabecera superior).
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val page = currentPages().getOrNull(index)
+        if (page != null && page.isVideo) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    touchDownX = event.x
+                    touchDownY = event.y
+                }
+                MotionEvent.ACTION_UP -> {
+                    val dx = event.x - touchDownX
+                    val dy = event.y - touchDownY
+                    val height = resources.displayMetrics.heightPixels
+                    val inControls = touchDownY > height - dp(140) ||
+                        touchDownY < dp(90)
+                    if (!inControls && abs(dx) > dp(70) &&
+                        abs(dx) > abs(dy) * 1.5f
+                    ) {
+                        move(if (dx < 0) 1 else -1)
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchTouchEvent(event)
     }
 
     override fun onPause() {
