@@ -117,6 +117,16 @@ object WdFotosBackup {
         putPref("wd_only_encrypted", p.getBoolean("onlyEncrypted", false))
         putPref("wd_show_storage_tags", p.getBoolean("storageTags", false))
         putPref("wd_device_id", TelegramSettings.deviceId(context))
+        // Nubes WebDAV creadas en esta app y selección vigente, con las
+        // mismas claves que pho para que la copia sea intercambiable.
+        CloudStorages.save(context, CloudStorages.load(context))
+        putPref("wd_storages_json", p.getString("wd_storages_json", "") ?: "")
+        putPref("wd_default_storage_id",
+            p.getString("wd_default_storage_id", "") ?: "")
+        putPref("wd_view_storage_id",
+            p.getString("wd_view_storage_id", "") ?: "")
+        putPref("wd_telegram_webdav_url", CloudStorages.replicaUrl(context))
+        putPref("wd_telegram_webdav_user", CloudStorages.replicaUser(context))
 
         val secure = JSONObject()
         for (key in SecureStore.keys(context)) {
@@ -132,7 +142,7 @@ object WdFotosBackup {
             .put("app", "wdFotos")
             .put("kind", "full-backup")
             .put("version", 1)
-            .put("appVersion", "0.4.0")
+            .put("appVersion", "0.5.0")
             .put("prefs", prefMap)
             .put("secure", secure)
     }
@@ -248,6 +258,10 @@ object WdFotosBackup {
                         p.putBoolean("storageTags", value == true)
                     "wd_device_id" ->
                         p.putString("wd_device_id", value?.toString() ?: "")
+                    "wd_storages_json", "wd_default_storage_id",
+                    "wd_view_storage_id", "wd_telegram_webdav_url",
+                    "wd_telegram_webdav_user" ->
+                        p.putString(key, value?.toString() ?: "")
                 }
             }
         }

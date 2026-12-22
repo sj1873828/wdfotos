@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">wdFotos</string>
-    <string name="version_label">Versión 0.4.0 · Kotlin</string>
+    <string name="version_label">Versión 0.5.0 · Kotlin</string>
     <string name="tab_home">Inicio</string>
     <string name="tab_local">Local</string>
     <string name="tab_cloud">Nube</string>
@@ -146,4 +146,31 @@
     <string name="backup_done">Copia guardada.</string>
     <string name="backup_imported">Copia importada: ajustes, nubes, secretos, histórico y sesión restaurados.</string>
     <string name="backup_failed">La copia falló (¿contraseña incorrecta?)</string>
+    <string name="upload_cloud">Subir a la nube seleccionada</string>
+    <string name="refresh">Actualizar</string>
+    <string name="edit">Editar</string>
+    <string name="storage_name">Nombre de la nube</string>
+    <string name="username">Usuario</string>
+    <string name="password">Contraseña</string>
+    <string name="webdav_url">URL del servidor WebDAV</string>
+    <string name="webdav_root">Ruta raíz (opcional)</string>
+    <string name="webdav_insecure">Saltar verificación TLS</string>
+    <string name="webdav_insecure_desc">Solo para servidores con certificado propio; como en pho viene activado.</string>
+    <string name="webdav_missing_url">Falta la URL del servidor WebDAV.</string>
+    <string name="webdav_loading">Cargando la nube WebDAV…</string>
+    <string name="webdav_no_entries">Todavía no hay fotos en esta nube WebDAV. Sube desde Local o sincroniza.</string>
+    <string name="webdav_diagnostic">WebDAV: %1$d archivos · %2$s</string>
+    <string name="webdav_downloading">Descargando de WebDAV…</string>
+    <string name="webdav_uploading">Subiendo a WebDAV: %1$d/%2$d</string>
+    <string name="webdav_upload_done">WebDAV: %1$d subidas, %2$d saltadas, %3$d fallos</string>
+    <string name="webdav_deleted">Borrado de WebDAV.</string>
+    <string name="webdav_delete_failed">No se pudo borrar de WebDAV.</string>
+    <string name="storages_first">Nubes de almacenamiento: toca una para verla en Nube; la seleccionada es también el destino de subida. Mantén pulsada una nube WebDAV para editarla o borrarla.</string>
+    <string name="storage_selected">Seleccionada · destino de subida</string>
+    <string name="replica_sync">Réplica del índice de Telegram</string>
+    <string name="replica_desc">Índice y previews en tu WebDAV, automática y manual, para ver Telegram igual en otro dispositivo</string>
+    <string name="replica_url">URL WebDAV de la réplica (carpeta o .json)</string>
+    <string name="background_sync_desc">Réplica automática del índice y sincronización con la nube seleccionada</string>
+    <string name="sync_destination">Destino: %1$s</string>
+    <string name="all_synced">Todo sincronizado con la nube seleccionada.</string>
 </resources>

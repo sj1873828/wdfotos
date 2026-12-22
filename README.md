@@ -30,11 +30,20 @@ Autor: Ángel
    privado, Nube → Telegram con diagnóstico (entradas, previews en el
    dispositivo y último error), descarga con descifrado al tocar una
    entrada y reconstrucción del índice desde el historial del chat.
-3. **WebDAV y cifrado compatible**: réplica del índice y las miniaturas en el
-   servidor WebDAV y formato de cifrado `WDF1` idéntico al de la app Flutter
-   (cabecera `WDF1`, sal de 16 bytes, nonce de 12 bytes, AES-256-GCM, clave
-   PBKDF2-HMAC-SHA256 con 120.000 iteraciones y AAD `wdFotos-telegram-v1`),
-   para que ambas aplicaciones lean los mismos archivos.
+3. **WebDAV y cifrado compatible** (0.5.0): nubes de almacenamiento primero
+   en Ajustes de almacenamiento y en Nube; la nube seleccionada se ve en
+   Nube y es el destino de subida. Cliente WebDAV propio sin librerías
+   (PROPFIND/GET/PUT/MKCOL/DELETE, Basic auth, TLS opcional como en pho),
+   listado recursivo de la raíz, subida en la ruta de pho
+   `AAAA/MM/DD/AAAAMMDDHHMMSS_nombre` con `.aes` si va cifrado en formato
+   `WDF1` idéntico al de la app Flutter (cabecera `WDF1`, sal de 16 bytes,
+   nonce de 12 bytes, AES-256-GCM, clave PBKDF2-HMAC-SHA256 con 120.000
+   iteraciones y AAD `wdFotos-telegram-v1`), previews internas de WebDAV,
+   descarga con descifrado al tocar y visor a pantalla completa. Réplica
+   del índice y las previews de Telegram en WebDAV
+   (`wdfotos-telegram.json` + `telegram_previews/`), automática al abrir,
+   tras subir y tras reconstruir, y manual desde Ajustes. Las contraseñas
+   de las nubes viven solo en el almacén seguro (`storage_pw_<id>`).
 4. **Revisión deslizando**: swipe para borrar en Inicio, Local, Nube, álbumes
    y carpeta local, sin borrar nada hasta la confirmación final.
 
@@ -94,3 +103,15 @@ como descarga pública `apk-latest`. En local: JDK 17 y
   Copia completa `.wdfotos` compatible total con pho: importar y
   exportar ajustes, nubes y sus contraseñas, credenciales Telegram,
   histórico y sesión TDLib, cifrada con contraseña (WDF1).
+- 0.5.0: fase 3 WebDAV completo y dos correcciones pedidas por Ángel.
+  En Nube, tocar una imagen o vídeo (Telegram o WebDAV) lo descarga, lo
+  descifra si hace falta y lo abre a pantalla completa: imagen con zoom
+  de dedos, arrastre y doble toque; vídeo reproduciendo a pantalla
+  completa; cabecera con flecha sola que se oculta al tocar. Modo
+  calendario como pho en Inicio, Local y Nube: meses con todas las
+  celdas de día, miniatura y contador en los días con fotos, y tocar un
+  día muestra sus fotos. Nubes primero en Ajustes de almacenamiento y
+  en Nube, seleccionada como destino de subida; añadir/editar/probar/
+  borrar nubes WebDAV; Sincronizar sube las nuevas a la nube
+  seleccionada y muestra las que faltan; réplica del índice y previews
+  de Telegram automática y manual.

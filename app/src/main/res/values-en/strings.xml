@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">wdFotos</string>
-    <string name="version_label">Version 0.4.0 · Kotlin</string>
+    <string name="version_label">Version 0.5.0 · Kotlin</string>
     <string name="tab_home">Home</string>
     <string name="tab_local">Local</string>
     <string name="tab_cloud">Cloud</string>
@@ -146,4 +146,31 @@
     <string name="backup_done">Backup saved.</string>
     <string name="backup_imported">Backup imported: settings, clouds, secrets, history and session restored.</string>
     <string name="backup_failed">Backup failed (wrong password?)</string>
+    <string name="upload_cloud">Upload to selected cloud</string>
+    <string name="refresh">Refresh</string>
+    <string name="edit">Edit</string>
+    <string name="storage_name">Cloud name</string>
+    <string name="username">Username</string>
+    <string name="password">Password</string>
+    <string name="webdav_url">WebDAV server URL</string>
+    <string name="webdav_root">Root path (optional)</string>
+    <string name="webdav_insecure">Skip TLS verification</string>
+    <string name="webdav_insecure_desc">Only for servers with their own certificate; on by default as in pho.</string>
+    <string name="webdav_missing_url">The WebDAV server URL is missing.</string>
+    <string name="webdav_loading">Loading WebDAV cloud…</string>
+    <string name="webdav_no_entries">No photos in this WebDAV cloud yet. Upload from Local or sync.</string>
+    <string name="webdav_diagnostic">WebDAV: %1$d files · %2$s</string>
+    <string name="webdav_downloading">Downloading from WebDAV…</string>
+    <string name="webdav_uploading">Uploading to WebDAV: %1$d/%2$d</string>
+    <string name="webdav_upload_done">WebDAV: %1$d uploaded, %2$d skipped, %3$d failed</string>
+    <string name="webdav_deleted">Deleted from WebDAV.</string>
+    <string name="webdav_delete_failed">Could not delete from WebDAV.</string>
+    <string name="storages_first">Storage clouds: tap one to view it in Cloud; the selected one is also the upload destination. Long-press a WebDAV cloud to edit or delete it.</string>
+    <string name="storage_selected">Selected · upload destination</string>
+    <string name="replica_sync">Telegram index replica</string>
+    <string name="replica_desc">Index and previews on your WebDAV, automatic and manual, to see Telegram the same on another device</string>
+    <string name="replica_url">Replica WebDAV URL (folder or .json)</string>
+    <string name="background_sync_desc">Automatic index replica and sync with the selected cloud</string>
+    <string name="sync_destination">Destination: %1$s</string>
+    <string name="all_synced">Everything is synced with the selected cloud.</string>
 </resources>
