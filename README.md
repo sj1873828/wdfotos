@@ -58,6 +58,62 @@ Autor: Ángel
    del sistema (sin librerías): intervalo, solo Wi-Fi y solo cargando,
    persistente tras reiniciar y con última pasada visible en Ajustes.
 
+## Cifrado WDF1 y WDF2 (streaming de vídeo en Telegram)
+
+Desde 0.7.0 conviven dos formatos, con la misma contraseña de
+ajustes y la misma clave PBKDF2-HMAC-SHA256 de 120.000 iteraciones
+(AES-256):
+
+- **WDF1** (histórico, idéntico a pho): cabecera `WDF1` + sal de 16
+  bytes + nonce de 12 bytes + AES-256-GCM de todo el archivo como un
+  solo bloque, AAD `wdFotos-telegram-v1`. Sigue siendo el formato de
+  las imágenes nuevas de Telegram, de las previews de Telegram, de
+  WebDAV y de la copia `.wdfotos`, que no cambian.
+- **WDF2** (nuevo, solo vídeos nuevos cifrados de Telegram; formato
+  común exacto con ytdltel): cabecera de 44 bytes = magic ASCII
+  `WDF2` (4) + sal (16) + `noncePrefix` (8 aleatorios) +
+  `chunkSize` u32 BE (= 1048576) + `plainSize` u64 BE + 4 bytes de
+  reserva a cero al final (los campos suman 40; la reserva completa
+  los 44 y va dentro de la cabecera que firma la AAD). El bloque
+  `i` (desde 0) cifra hasta `chunkSize` bytes en claro con nonce de
+  12 bytes = `noncePrefix || u32BE(i)` y AAD = ASCII
+  `wdFotos-telegram-v2 || cabecera44 || u64BE(i) ||
+  u32BE(longitud en claro del bloque)`; el resultado es
+  AES-GCM(bloque) + tag de 16 bytes. El bloque `i` empieza en el
+  desplazamiento cifrado `44 + i * (1048576 + 16)` y el último mide
+  según `plainSize`. Al leer, si el tamaño cifrado total no cuadra
+  con `plainSize` en 32..39 se prueba en 36..43, por si la otra app
+  colocó ahí la reserva; la AAD usa la cabecera entera en ambos
+  casos.
+
+Decisión: vídeo nuevo cifrado de Telegram en WDF2; imagen nueva,
+preview, WebDAV y copia `.wdfotos` en WDF1. La lectura y la
+descarga completa aceptan WDF1 y WDF2 (compartir, cifrar la
+selección, swipe y vídeos antiguos no se rompen). El índice marca
+`format` (`WDF2`/`WDF1`) y `streaming` en campos nuevos y
+opcionales del JSON, que pho y ytdltel pueden ignorar; si una
+entrada antigua o reconstruida no los trae, el formato se detecta
+por la cabecera al abrir (solo se piden 44 bytes) y queda anotado.
+
+Reproducir un vídeo WDF2 no descarga el archivo entero: un servidor
+HTTP local mínimo, solo en `127.0.0.1` con puerto efímero y token
+aleatorio en la ruta, sirve rangos al reproductor y pide a TDLib
+con `downloadFile(offset, limit)` solo el rango cifrado de cada
+bloque de 1 MiB necesario, descifrándolo bajo demanda con una caché
+de 6 bloques. El seek pide el bloque de destino y sigue desde ahí.
+El servidor se cierra al salir del visor o al cambiar de página, y
+compartir descarga el archivo entero descifrado (la URI local de
+streaming no sale de la app).
+
+Límites honestos: TDLib guarda en su archivo local los rangos que
+descarga, así que reproducir deja en el dispositivo los bloques
+pedidos, como cualquier caché; lo que se evita es descargar el
+archivo entero y esperar a tenerlo para empezar. Las descargas de
+rangos se serializan (TDLib lleva una descarga por archivo), así
+que un seek mientras llega un bloque espera a ese bloque. Un vídeo
+antiguo WDF1 se sigue descargando entero antes de reproducir, como
+hasta ahora.
+
 ## Tamaño mínimo
 
 La APK debe ocupar muy poco. Decisiones desde el esqueleto:
@@ -144,6 +200,15 @@ como descarga pública `apk-latest`. En local: JDK 17 y
   comprueba que el archivo descargado existe, se borra la copia local
   caducada y se vuelve a descargar, el visor decodifica el archivo
   local directamente y los errores ya no muestran rutas internas.
+- 0.7.0: streaming cifrado WDF2 solo en Telegram. Los vídeos
+  nuevos cifrados se suben por bloques de 1 MiB (formato común con
+  ytdltel, especificado arriba) y se reproducen sin descargar el
+  archivo entero, con seek, mediante un servidor local
+  `127.0.0.1` con token que pide a TDLib solo los rangos cifrados
+  necesarios. Imágenes y previews siguen en WDF1; WebDAV y la
+  copia `.wdfotos` intactos en WDF1. Lectura y descarga completa
+  de WDF1 y WDF2; índice con `format`/`streaming` opcionales y
+  detección por cabecera al abrir.
 - 0.6.2: en Telegram, si se abre una imagen o vídeo que no tenía
   preview, al descargarse y descifrarse se crea su preview (fotograma
   en el caso del vídeo) y queda guardada en la app, unida a chat y

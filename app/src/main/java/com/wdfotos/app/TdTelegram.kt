@@ -4,6 +4,7 @@ import android.content.Context
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -19,6 +20,13 @@ data class TelegramSent(
     val chatId: Long,
     val fileId: String?,
     val fileUniqueId: String?
+)
+
+// Archivo de un mensaje ya resuelto, para pedir rangos cifrados
+// sueltos (streaming WDF2) sin resolver el mensaje en cada bloque.
+data class TelegramFileHandle(
+    val fileId: Int,
+    val size: Long
 )
 
 data class TelegramHistoryMessage(
@@ -173,7 +181,7 @@ object TdTelegram {
                     "es",
                     "Android",
                     "",
-                    "0.5.0"
+                    "0.7.0"
                 )
             )
         } catch (e: Exception) {
@@ -390,12 +398,7 @@ object TdTelegram {
         }
     }
 
-    // Descarga entera el archivo del mensaje (sin streaming, como en
-    // pho) y devuelve la ruta local de TDLib ya completa.
-    fun downloadMessageFile(
-        chatId: Long, messageId: Long,
-        onProgress: ((Long, Long) -> Unit)? = null
-    ): String {
+    private fun messageFile(chatId: Long, messageId: Long): TdApi.File {
         if (!isAuthorized) throw Exception("Telegram: sesión de cuenta no iniciada")
         val effectiveChat = if (chatId != 0L) {
             try {
@@ -407,8 +410,115 @@ object TdTelegram {
             savedMessages()
         }
         val message = request(TdApi.GetMessage(effectiveChat, messageId)) as TdApi.Message
-        val file = fileFromContent(message.content)
+        return fileFromContent(message.content)
             ?: throw Exception("Telegram: el mensaje no contiene un archivo")
+    }
+
+    fun openMessageFile(chatId: Long, messageId: Long): TelegramFileHandle {
+        val file = messageFile(chatId, messageId)
+        val size = if (file.size > 0) file.size else file.expectedSize
+        return TelegramFileHandle(file.id, size)
+    }
+
+    // Descarga solo el rango [offset, offset+length) del archivo con
+    // DownloadFile(offset, limit) de TDLib y devuelve esos bytes. El
+    // rango se da por bueno cuando el prefijo descargado contiguo
+    // (downloadOffset + downloadedPrefixSize) lo cubre entero o la
+    // descarga está completa; nunca se leen bytes de una zona que
+    // TDLib aún no ha traído. Si la descarga activa viene de antes y
+    // ya atraviesa el rango, se espera a que lo cubra; si empieza
+    // después o se quedó corta antes del rango (seek), se pide el
+    // rango nuevo. Límite honesto: TDLib guarda lo descargado en su
+    // archivo local, así que reproducir deja en el dispositivo los
+    // bloques pedidos (como cualquier caché), pero no se descarga
+    // el archivo entero ni se espera a tenerlo para reproducir.
+    fun downloadRange(
+        handle: TelegramFileHandle,
+        offset: Long,
+        length: Long,
+        isCancelled: () -> Boolean = { false }
+    ): ByteArray {
+        require(offset >= 0 && length > 0) { "rango de descarga no válido" }
+        if (handle.size > 0 && offset >= handle.size) {
+            throw Exception("Telegram: rango fuera del archivo")
+        }
+        val wanted = if (handle.size > 0) {
+            minOf(length, handle.size - offset)
+        } else {
+            length
+        }
+        val deadline = System.currentTimeMillis() + 5L * 60 * 1000
+        var lastRequestAt = 0L
+        var lastRequestedOffset = -1L
+        while (System.currentTimeMillis() < deadline) {
+            if (isCancelled()) throw Exception("Descarga cancelada")
+            val current = request(TdApi.GetFile(handle.fileId)) as TdApi.File
+            val local = current.local
+            val path = local?.path?.takeIf { it.isNotEmpty() }
+            if (local != null && path != null) {
+                val prefixEnd = local.downloadOffset + local.downloadedPrefixSize
+                val covered = local.isDownloadingCompleted ||
+                    (local.downloadOffset <= offset && prefixEnd >= offset + wanted)
+                if (covered) {
+                    readSlice(path, offset, wanted)?.let { return it }
+                    if (local.isDownloadingCompleted) {
+                        // Ruta caducada o archivo local borrado: se
+                        // limpia y se vuelve a pedir el rango.
+                        try { request(TdApi.DeleteFile(handle.fileId)) }
+                        catch (e: Exception) { }
+                        lastRequestAt = 0L
+                    }
+                }
+                val activeThroughRange = local.isDownloadingActive &&
+                    local.downloadOffset <= offset && prefixEnd > offset
+                if (!activeThroughRange) {
+                    if (!local.isDownloadingActive && !local.canBeDownloaded &&
+                        !local.isDownloadingCompleted
+                    ) {
+                        throw Exception("Telegram: la descarga se interrumpió")
+                    }
+                    val now = System.currentTimeMillis()
+                    if (lastRequestedOffset != offset || now - lastRequestAt > 2_000) {
+                        request(
+                            TdApi.DownloadFile(handle.fileId, 32, offset, wanted, false)
+                        )
+                        lastRequestAt = now
+                        lastRequestedOffset = offset
+                    }
+                }
+            } else {
+                val now = System.currentTimeMillis()
+                if (lastRequestedOffset != offset || now - lastRequestAt > 2_000) {
+                    request(
+                        TdApi.DownloadFile(handle.fileId, 32, offset, wanted, false)
+                    )
+                    lastRequestAt = now
+                    lastRequestedOffset = offset
+                }
+            }
+            Thread.sleep(150)
+        }
+        throw Exception("Telegram: el rango pedido no llegó (5 min)")
+    }
+
+    private fun readSlice(path: String, offset: Long, length: Long): ByteArray? {
+        val file = File(path)
+        if (!file.isFile || file.length() < offset + length) return null
+        val bytes = ByteArray(length.toInt())
+        RandomAccessFile(file, "r").use { raf ->
+            raf.seek(offset)
+            raf.readFully(bytes)
+        }
+        return bytes
+    }
+
+    // Descarga entera el archivo del mensaje y devuelve la ruta
+    // local de TDLib ya completa (vídeos WDF1 y descarga completa).
+    fun downloadMessageFile(
+        chatId: Long, messageId: Long,
+        onProgress: ((Long, Long) -> Unit)? = null
+    ): String {
+        val file = messageFile(chatId, messageId)
         fun completedPath(f: TdApi.File): String? {
             val local = f.local
             val f = local?.path?.let { java.io.File(it) }

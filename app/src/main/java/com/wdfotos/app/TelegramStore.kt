@@ -125,7 +125,14 @@ data class TelegramEntry(
     val chatId: Long?,
     val chatTitle: String?,
     val thumbFile: String?,
-    val viaClient: Boolean?
+    val viaClient: Boolean?,
+    // Formato del original cifrado: "WDF2" (vídeo en streaming) o
+    // "WDF1"; null = desconocido (entradas antiguas o reconstruidas)
+    // y se detecta por la cabecera al abrir. Campos nuevos y
+    // opcionales en el JSON: pho y ytdltel los ignoran si no los
+    // conocen, y sin ellos la entrada sigue siendo válida.
+    val format: String? = null,
+    val streaming: Boolean? = null
 ) {
     val isVideo: Boolean
         get() = (mimeType ?: "").startsWith("video/") ||
@@ -166,6 +173,8 @@ data class TelegramEntry(
         put("chatTitle", chatTitle ?: JSONObject.NULL)
         put("thumbFile", thumbFile ?: JSONObject.NULL)
         put("viaClient", viaClient ?: JSONObject.NULL)
+        if (format != null) put("format", format)
+        if (streaming != null) put("streaming", streaming)
     }
 
     companion object {
@@ -195,7 +204,10 @@ data class TelegramEntry(
                 chatId = longOrNull("chatId"),
                 chatTitle = stringOrNull("chatTitle"),
                 thumbFile = stringOrNull("thumbFile"),
-                viaClient = if (j.isNull("viaClient")) null else j.optBoolean("viaClient")
+                viaClient = if (j.isNull("viaClient")) null else j.optBoolean("viaClient"),
+                format = stringOrNull("format"),
+                streaming = if (j.isNull("streaming")) null
+                else j.optBoolean("streaming")
             )
         }
     }
@@ -272,7 +284,9 @@ object TelegramIndex {
                 chatId = existing.chatId ?: entry.chatId,
                 chatTitle = existing.chatTitle ?: entry.chatTitle,
                 thumbFile = existing.thumbFile ?: entry.thumbFile,
-                viaClient = existing.viaClient ?: entry.viaClient
+                viaClient = existing.viaClient ?: entry.viaClient,
+                format = existing.format ?: entry.format,
+                streaming = existing.streaming ?: entry.streaming
             )
         }
         if (merged == existing) return false

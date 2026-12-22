@@ -599,6 +599,8 @@ class MainActivity : Activity() {
         ViewerActivity.startIndex =
             list.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
         ViewerActivity.pageLoader = null
+        ViewerActivity.fullPageLoader = null
+        WdfStreamServer.closeCurrent()
         startActivity(Intent(this, ViewerActivity::class.java).apply {
             putExtra(ViewerActivity.EXTRA_URI, item.uri.toString())
             putExtra(ViewerActivity.EXTRA_NAME, item.name)
@@ -3469,8 +3471,9 @@ class MainActivity : Activity() {
         }
     }
 
-    // Páginas del visor deslizable para Nube: la tocada ya descargada,
-    // las demás se descargan/descifran al llegar a ellas.
+    // Páginas del visor deslizable para Nube: la tocada ya abierta,
+    // las demás se abren al llegar a ellas (vídeo WDF2 de Telegram
+    // en streaming; el resto se descarga y descifra entero).
     private fun setupCloudViewer(
         storage: CloudStorage, siblings: List<CloudItem>,
         current: CloudItem, currentUri: String
@@ -3493,10 +3496,12 @@ class MainActivity : Activity() {
                     },
                 cloud = storage.name,
                 info = listOf(
-                    if (tg?.encrypted == true || wd?.encrypted == true) {
-                        "Cifrado WDF1"
-                    } else {
-                        "Sin cifrar"
+                    when {
+                        tg?.format == "WDF2" -> "Cifrado WDF2 · streaming"
+                        tg?.format == "WDF1" || wd?.encrypted == true ->
+                            "Cifrado WDF1"
+                        tg?.encrypted == true -> "Cifrado"
+                        else -> "Sin cifrar"
                     },
                     if (wd != null) "Ruta: ${wd.path}" else "",
                     if (tg?.chatTitle != null) "Chat: ${tg.chatTitle}" else "",
@@ -3512,28 +3517,47 @@ class MainActivity : Activity() {
         ViewerActivity.startIndex =
             list.indexOfFirst { cloudKey(it) == cloudKey(current) }.coerceAtLeast(0)
         val byRef = list.associateBy { cloudKey(it) }
-        ViewerActivity.pageLoader = { page, callback ->
+        fun loadPage(
+            page: ViewerPage,
+            callback: (String?, String?) -> Unit,
+            streamFirst: Boolean
+        ) {
             val item = byRef[page.ref]
             if (item == null) {
                 callback(null, getString(R.string.error_open))
-            } else {
-                Executors.newSingleThreadExecutor().execute {
-                    try {
-                        val file = when {
-                            item.telegram != null -> TelegramService.downloadEntry(
-                                this, item.telegram
-                            ) { _, _ -> }
-                            item.webdav != null -> WebDavService.downloadEntry(
-                                this, storage, item.webdav
-                            )
-                            else -> throw Exception(getString(R.string.error_open))
+                return
+            }
+            Executors.newSingleThreadExecutor().execute {
+                try {
+                    if (streamFirst && item.telegram != null) {
+                        val streamUri = TelegramService.openVideoStream(
+                            this, item.telegram
+                        )
+                        if (streamUri != null) {
+                            callback(streamUri, null)
+                            return@execute
                         }
-                        callback(Uri.fromFile(file).toString(), null)
-                    } catch (e: Exception) {
-                        callback(null, e.message ?: e.toString())
                     }
+                    val file = when {
+                        item.telegram != null -> TelegramService.downloadEntry(
+                            this, item.telegram
+                        ) { _, _ -> }
+                        item.webdav != null -> WebDavService.downloadEntry(
+                            this, storage, item.webdav
+                        )
+                        else -> throw Exception(getString(R.string.error_open))
+                    }
+                    callback(Uri.fromFile(file).toString(), null)
+                } catch (e: Exception) {
+                    callback(null, friendlyError(e))
                 }
             }
+        }
+        ViewerActivity.pageLoader = { page, callback ->
+            loadPage(page, callback, streamFirst = true)
+        }
+        ViewerActivity.fullPageLoader = { page, callback ->
+            loadPage(page, callback, streamFirst = false)
         }
     }
 
@@ -3743,34 +3767,49 @@ class MainActivity : Activity() {
         return cell
     }
 
+    // Tocar en Nube → Telegram: un vídeo WDF2 se reproduce en
+    // streaming sin descargar el archivo entero; un vídeo antiguo
+    // WDF1 o una imagen se descargan y descifran como hasta ahora.
     private fun openCloudEntry(
         storage: CloudStorage, entry: TelegramEntry,
         item: CloudItem, siblings: List<CloudItem>
     ) {
+        val maybeStreaming = entry.isVideo && entry.encrypted &&
+            entry.format != "WDF1"
         val progress = AlertDialog.Builder(this)
             .setTitle(entry.name)
-            .setMessage(getString(R.string.tg_downloading))
+            .setMessage(
+                getString(
+                    if (maybeStreaming) R.string.tg_streaming
+                    else R.string.tg_downloading
+                )
+            )
             .setCancelable(false)
             .create()
         progress.show()
         Executors.newSingleThreadExecutor().execute {
             try {
-                val file = TelegramService.downloadEntry(this, entry) { received, total ->
-                    runOnUiThread {
-                        progress.setMessage(
-                            getString(R.string.tg_downloading) + " " +
-                                formatSize(received) +
-                                if (total > 0) " / " + formatSize(total) else ""
-                        )
+                val streamUri = TelegramService.openVideoStream(this, entry)
+                val resultUri = streamUri ?: Uri.fromFile(
+                    TelegramService.downloadEntry(this, entry) { received, total ->
+                        runOnUiThread {
+                            progress.setMessage(
+                                getString(R.string.tg_downloading) + " " +
+                                    formatSize(received) +
+                                    if (total > 0) {
+                                        " / " + formatSize(total)
+                                    } else {
+                                        ""
+                                    }
+                            )
+                        }
                     }
-                }
+                ).toString()
                 runOnUiThread {
                     progress.dismiss()
-                    setupCloudViewer(
-                        storage, siblings, item, Uri.fromFile(file).toString()
-                    )
+                    setupCloudViewer(storage, siblings, item, resultUri)
                     startActivity(Intent(this, ViewerActivity::class.java).apply {
-                        putExtra(ViewerActivity.EXTRA_URI, android.net.Uri.fromFile(file).toString())
+                        putExtra(ViewerActivity.EXTRA_URI, resultUri)
                         putExtra(ViewerActivity.EXTRA_NAME, entry.name)
                         putExtra(ViewerActivity.EXTRA_VIDEO, entry.isVideo)
                         putExtra(ViewerActivity.EXTRA_SIZE, entry.size)

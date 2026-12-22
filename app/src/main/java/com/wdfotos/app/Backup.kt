@@ -142,7 +142,7 @@ object WdFotosBackup {
             .put("app", "wdFotos")
             .put("kind", "full-backup")
             .put("version", 1)
-            .put("appVersion", "0.5.0")
+            .put("appVersion", "0.7.0")
             .put("prefs", prefMap)
             .put("secure", secure)
     }

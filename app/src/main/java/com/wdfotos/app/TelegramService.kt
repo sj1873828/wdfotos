@@ -26,9 +26,13 @@ data class TelegramUploadResult(
 // Subida a Telegram como en pho 1.0.9: cuenta cliente (TDLib, hasta
 // 2 GB) si la sesión está lista y, si no, Bot API (50 MB). Todo como
 // documento con nombre opaco <24 hex>.bin y sin texto en el pie, la
-// preview pequeña primero y el original después; cifrado WDF1 por
-// defecto y registro en el índice local unido a chat+mensaje con su
-// preview interna. Un fallo de preview nunca aborta la subida.
+// preview pequeña primero y el original después; registro en el
+// índice local unido a chat+mensaje con su preview interna. Un
+// fallo de preview nunca aborta la subida. Cifrado: el vídeo nuevo
+// va en WDF2 por bloques (streaming al reproducir, formato común
+// con ytdltel) y la imagen nueva y la preview siguen en WDF1 como
+// en pho; la lectura acepta ambos. WebDAV y la copia .wdfotos no
+// cambian: WDF1 intacto.
 object TelegramService {
 
     private const val MAX_BOT_BYTES = 50L * 1024 * 1024
@@ -135,6 +139,9 @@ object TelegramService {
                 }
             }
             // 2) Original como documento opaco, cifrado por trozos.
+            // Vídeo cifrado nuevo: WDF2 por bloques para reproducirlo
+            // en streaming; imagen cifrada: WDF1 como hasta ahora.
+            val useWdf2 = encrypt && item.isVideo && item.sizeBytes > 0
             val input = context.contentResolver.openInputStream(item.uri)
                 ?: throw Exception("archivo local no disponible")
             var copied = 0L
@@ -143,7 +150,13 @@ object TelegramService {
                     if (encrypt) {
                         // Se cuenta lo leído envolviendo el flujo.
                         val counting = CountingInputStream(stream) { copied += it }
-                        WdfCrypto.encryptStream(counting, out, password)
+                        if (useWdf2) {
+                            WdfCrypto.encryptStreamV2(
+                                counting, out, password, item.sizeBytes
+                            )
+                        } else {
+                            WdfCrypto.encryptStream(counting, out, password)
+                        }
                     } else {
                         val buffer = ByteArray(256 * 1024)
                         while (true) {
@@ -208,7 +221,13 @@ object TelegramService {
                     chatTitle = TelegramSettings.targetChatTitle(context)
                         .takeIf { it.isNotEmpty() },
                     thumbFile = thumbFile,
-                    viaClient = client
+                    viaClient = client,
+                    format = when {
+                        !encrypt -> null
+                        useWdf2 -> "WDF2"
+                        else -> "WDF1"
+                    },
+                    streaming = if (encrypt) useWdf2 else null
                 )
             )
             return true
@@ -398,8 +417,76 @@ object TelegramService {
             ?: result?.optString("first_name") ?: ""
     }
 
-    // Descarga el original de una entrada y lo descifra si lleva WDF1.
-    // Devuelve un archivo en caché listo para el visor.
+    // Marca en el índice el formato detectado por la cabecera, si la
+    // entrada sigue en él; así una entrada antigua o reconstruida
+    // queda clasificada tras abrirla una vez.
+    private fun rememberFormat(
+        context: Context, entry: TelegramEntry, format: String?
+    ) {
+        try {
+            TelegramIndex.load(context)
+            val current = TelegramIndex.entries.firstOrNull { it.key == entry.key }
+                ?: return
+            val streaming = format == "WDF2"
+            if (current.format != format || current.streaming != streaming) {
+                TelegramIndex.upsert(
+                    context,
+                    current.copy(
+                        encrypted = format != null || current.encrypted,
+                        format = format,
+                        streaming = streaming
+                    )
+                )
+            }
+        } catch (e: Exception) {
+        }
+    }
+
+    // Abre un vídeo cifrado WDF2 en streaming: pide a Telegram solo
+    // la cabecera (44 bytes) para confirmar el formato y arranca el
+    // servidor local que irá pidiendo los bloques necesarios.
+    // Devuelve la URI local, o null si no es WDF2 (vídeo antiguo
+    // WDF1 o sin cifrar: se descarga entero como hasta ahora). La
+    // detección es por cabecera aunque el índice no lo sepa.
+    fun openVideoStream(context: Context, entry: TelegramEntry): String? {
+        if (!entry.isVideo) return null
+        if (entry.format == "WDF1") return null
+        if (!entry.encrypted && entry.format != "WDF2") return null
+        val password = TelegramSettings.encryptionPassword(context)
+        if (password.isEmpty()) {
+            throw Exception("Archivo cifrado sin contraseña en Ajustes → Telegram.")
+        }
+        if (!useClient(context)) {
+            throw Exception("Sesión de Telegram no iniciada: Ajustes → Telegram.")
+        }
+        val messageId = entry.originalMessageId
+            ?: throw Exception("La entrada no tiene mensaje de Telegram.")
+        val tdMessageId = if (entry.viaClient == false) messageId shl 20 else messageId
+        val handle = TdTelegram.openMessageFile(entry.chatId ?: 0L, tdMessageId)
+        val head = TdTelegram.downloadRange(
+            handle, 0L, WdfCrypto.WDF2_HEADER_SIZE.toLong()
+        )
+        if (WdfCrypto.isWdf1(head)) {
+            rememberFormat(context, entry, "WDF1")
+            return null
+        }
+        if (!WdfCrypto.isWdf2(head)) return null
+        val header = WdfCrypto.parseWdf2Header(head, handle.size)
+        if (handle.size > 0 && header.encryptedSize != handle.size) {
+            throw Exception(
+                "Vídeo WDF2 incompleto en Telegram: su tamaño no cuadra " +
+                    "con la cabecera cifrada."
+            )
+        }
+        rememberFormat(context, entry, "WDF2")
+        return WdfStreamServer.start(
+            handle, header, password, entry.mimeType ?: "video/mp4"
+        )
+    }
+
+    // Descarga entera el original de una entrada y lo descifra si
+    // lleva WDF1 o WDF2. Devuelve un archivo en caché listo para
+    // compartir, cifrar la selección o abrir un vídeo antiguo.
     fun downloadEntry(
         context: Context,
         entry: TelegramEntry,
@@ -443,7 +530,12 @@ object TelegramService {
             safeName = safeName.substringBeforeLast('.', safeName) + "." + wantedExt
         }
         val outFile = File(outDir, "${messageId}_$safeName")
-        if (WdfCrypto.isWdf1(WdfCrypto.head(downloaded))) {
+        val head = WdfCrypto.head(downloaded)
+        if (WdfCrypto.isEncrypted(head)) {
+            rememberFormat(
+                context, entry,
+                if (WdfCrypto.isWdf2(head)) "WDF2" else "WDF1"
+            )
             val password = TelegramSettings.encryptionPassword(context)
             if (password.isEmpty()) {
                 throw Exception("Archivo cifrado sin contraseña en Ajustes → Telegram.")
@@ -616,7 +708,7 @@ object TelegramService {
                             chatId, preview.messageId
                         )
                         var bytes = File(path).readBytes()
-                        encrypted = WdfCrypto.isWdf1(bytes)
+                        encrypted = WdfCrypto.isEncrypted(bytes)
                         if (encrypted) {
                             val password = TelegramSettings.encryptionPassword(context)
                             if (password.isEmpty()) {
@@ -647,10 +739,19 @@ object TelegramService {
                 } else {
                     System.currentTimeMillis() / 1000
                 }
-                val plainSize = if (encrypted && original.fileSize > 48) {
-                    original.fileSize - 48
-                } else {
-                    original.fileSize
+                // Tamaño en claro: con formato conocido se calcula
+                // exacto (WDF2 lleva cabecera de 44 y un tag por
+                // bloque); sin conocerlo se estima como WDF1 y se
+                // corrige al abrir, cuando la cabecera lo dice.
+                val plainSize = when {
+                    existing?.format == "WDF2" -> {
+                        val plain = WdfCrypto.plainSizeFromEncryptedSizeV2(
+                            original.fileSize
+                        )
+                        if (plain > 0) plain else existing.size
+                    }
+                    encrypted && original.fileSize > 48 -> original.fileSize - 48
+                    else -> original.fileSize
                 }
                 val entry = TelegramEntry(
                     key = existing?.key ?: "tg:$chatId:${original.messageId}",
@@ -680,7 +781,9 @@ object TelegramService {
                         existing?.chatTitle
                     },
                     thumbFile = thumbFile,
-                    viaClient = true
+                    viaClient = true,
+                    format = existing?.format,
+                    streaming = existing?.streaming
                 )
                 if (TelegramIndex.upsertReconstructed(context, entry)) changed++
             }

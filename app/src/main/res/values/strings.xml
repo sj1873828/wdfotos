@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">wdFotos</string>
-    <string name="version_label">Versión 0.6.2 · Kotlin</string>
+    <string name="version_label">Versión 0.7.0 · Kotlin</string>
     <string name="tab_home">Inicio</string>
     <string name="tab_local">Local</string>
     <string name="tab_cloud">Nube</string>
@@ -92,7 +92,7 @@
     <string name="tg_see_all">Ver todos</string>
     <string name="tg_search_destination">Buscar destino…</string>
     <string name="tg_encrypt_default">Cifrar antes de subir</string>
-    <string name="tg_encrypt_desc">AES-256-GCM (WDF1), nombre opaco .bin y sin texto en el pie</string>
+    <string name="tg_encrypt_desc">AES-256-GCM: vídeo en WDF2 por bloques (streaming), imagen en WDF1; nombre opaco .bin y sin texto en el pie</string>
     <string name="tg_plain_warning">Sin cifrar: Telegram verá el contenido, aunque el nombre seguirá siendo opaco y sin texto</string>
     <string name="tg_encryption_password">Contraseña de cifrado</string>
     <string name="tg_bot_title">Bot de Telegram (respaldo, hasta 50 MB)</string>
@@ -112,6 +112,7 @@
     <string name="tg_uploading">Subiendo a Telegram: %1$d/%2$d</string>
     <string name="tg_upload_done">Telegram: %1$d subidas, %2$d saltadas, %3$d fallos</string>
     <string name="tg_downloading">Descargando de Telegram…</string>
+    <string name="tg_streaming">Preparando reproducción en streaming…</string>
     <string name="tg_missing_fields">Faltan api_id, api_hash o teléfono.</string>
     <string name="tg_kind_saved">Guardados</string>
     <string name="tg_kind_private">Usuario</string>

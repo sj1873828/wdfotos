@@ -64,8 +64,13 @@ class ViewerActivity : Activity() {
 
         var pages: List<ViewerPage> = emptyList()
         var startIndex: Int = 0
-        // Descarga una página de nube y devuelve su URI local.
+        // Abre una página de nube y devuelve su URI: archivo local
+        // descargado o, en un vídeo WDF2 de Telegram, la URI del
+        // servidor local de streaming.
         var pageLoader: ((ViewerPage, (String?, String?) -> Unit) -> Unit)? = null
+        // Descarga entera una página de nube (compartir o reproductor
+        // externo, donde la URI de streaming no sirve).
+        var fullPageLoader: ((ViewerPage, (String?, String?) -> Unit) -> Unit)? = null
     }
 
     private lateinit var header: LinearLayout
@@ -77,6 +82,7 @@ class ViewerActivity : Activity() {
     private var headerVisible = true
     private var index = 0
     private var videoView: VideoView? = null
+    private var activeStreamUri: String? = null
     private var loadToken = 0
     private var touchDownX = 0f
     private var touchDownY = 0f
@@ -230,6 +236,20 @@ class ViewerActivity : Activity() {
         val list = currentPages()
         if (list.isEmpty()) return
         val page = list[index]
+        // Al cambiar de página se cierra el servidor de streaming de
+        // la anterior y su URI caduca: si se vuelve a ella, se abre
+        // de nuevo en vez de apuntar a un puerto ya cerrado.
+        val previousStream = activeStreamUri
+        if (previousStream != null && page.uri != previousStream) {
+            WdfStreamServer.closeCurrent()
+            pages = pages.map {
+                if (it.uri == previousStream) it.copy(uri = null) else it
+            }
+            activeStreamUri = null
+        }
+        if (WdfStreamServer.isStreamUri(page.uri)) {
+            activeStreamUri = page.uri
+        }
         loadToken++
         val token = loadToken
         videoView?.stopPlayback()
@@ -251,8 +271,12 @@ class ViewerActivity : Activity() {
         val uriText = page.uri
         if (uriText.isNullOrEmpty()) {
             statusText.text = getString(
-                if (page.cloud == "Telegram") R.string.tg_downloading
-                else R.string.webdav_downloading
+                when {
+                    page.cloud == "Telegram" && page.isVideo ->
+                        R.string.tg_streaming
+                    page.cloud == "Telegram" -> R.string.tg_downloading
+                    else -> R.string.webdav_downloading
+                }
             )
             statusText.visibility = View.VISIBLE
             val loader = pageLoader
@@ -307,6 +331,36 @@ class ViewerActivity : Activity() {
             Toast.makeText(this, R.string.error_open, Toast.LENGTH_SHORT).show()
             return
         }
+        // La URI de streaming solo vale dentro de la app: compartir
+        // descarga el archivo entero descifrado y comparte ese.
+        if (WdfStreamServer.isStreamUri(uriText)) {
+            val loader = fullPageLoader
+            if (loader == null) {
+                Toast.makeText(this, R.string.error_open, Toast.LENGTH_LONG).show()
+                return
+            }
+            statusText.text = getString(R.string.tg_downloading)
+            statusText.visibility = View.VISIBLE
+            loader(page) { loadedUri, error ->
+                runOnUiThread {
+                    statusText.visibility = View.GONE
+                    if (loadedUri != null) {
+                        shareUri(page, loadedUri)
+                    } else {
+                        Toast.makeText(
+                            this,
+                            error ?: getString(R.string.error_open),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+            return
+        }
+        shareUri(page, uriText)
+    }
+
+    private fun shareUri(page: ViewerPage, uriText: String) {
         var uri = Uri.parse(uriText)
         if (uri.scheme == "file") {
             val file = java.io.File(uri.path ?: "")
@@ -332,6 +386,20 @@ class ViewerActivity : Activity() {
                     start()
                 }
                 setOnErrorListener { _, what, extra ->
+                    if (WdfStreamServer.isStreamUri(uri.toString())) {
+                        // Fallo de streaming (contraseña, rango que no
+                        // llega): se enseña el motivo sin rutas
+                        // internas; compartir sigue pudiendo descargar
+                        // el archivo entero.
+                        val reason = WdfStreamServer.lastError
+                            .ifEmpty { getString(R.string.error_open) }
+                        statusText.text = reason
+                        statusText.visibility = View.VISIBLE
+                        Toast.makeText(
+                            this@ViewerActivity, reason, Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnErrorListener true
+                    }
                     // Códec no soportado por el reproductor interno:
                     // ofrecer abrirlo con un reproductor externo.
                     Toast.makeText(
@@ -475,6 +543,19 @@ class ViewerActivity : Activity() {
     override fun onPause() {
         super.onPause()
         videoView?.pause()
+    }
+
+    override fun onDestroy() {
+        // Salir del visor cierra el servidor local de streaming.
+        val stream = activeStreamUri
+        if (stream != null) {
+            WdfStreamServer.closeCurrent()
+            pages = pages.map {
+                if (it.uri == stream) it.copy(uri = null) else it
+            }
+            activeStreamUri = null
+        }
+        super.onDestroy()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
