@@ -263,7 +263,7 @@ object TelegramService {
             } ?: return null
             val out = ByteArrayOutputStream()
             bitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)
-            out.toByteArray(Charsets.UTF_8).takeIf { it.isNotEmpty() }
+            out.toByteArray().takeIf { it.isNotEmpty() }
         } catch (e: Exception) {
             null
         }
@@ -541,6 +541,6 @@ object TelegramService {
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
         val out = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, 80, out)
-        return out.toByteArray(Charsets.UTF_8).takeIf { it.isNotEmpty() }
+        return out.toByteArray().takeIf { it.isNotEmpty() }
     }
 }
