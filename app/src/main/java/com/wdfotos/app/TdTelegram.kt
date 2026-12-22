@@ -173,7 +173,7 @@ object TdTelegram {
                     "es",
                     "Android",
                     "",
-                    "0.3.0"
+                    "0.4.0"
                 )
             )
         } catch (e: Exception) {
@@ -212,6 +212,26 @@ object TdTelegram {
 
     fun submitPassword(password: String) {
         request(TdApi.CheckAuthenticationPassword(password))
+    }
+
+    // Cierre limpio para copiar/restaurar la sesión (copia .wdfotos):
+    // espera a que TDLib suelte los archivos antes de tocar el dir.
+    fun closeClient() {
+        val current = client ?: return
+        try {
+            current.send(TdApi.Close()) { }
+        } catch (e: Exception) { }
+        val deadline = System.currentTimeMillis() + 15_000
+        while (client != null && System.currentTimeMillis() < deadline) {
+            Thread.sleep(100)
+        }
+        synchronized(this) { client = null }
+        authState = "closed"
+        notifyListeners()
+    }
+
+    fun deleteMessages(chatId: Long, messageIds: LongArray) {
+        request(TdApi.DeleteMessages(chatId, messageIds, true))
     }
 
     fun logout() {

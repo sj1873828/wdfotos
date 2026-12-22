@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">wdFotos</string>
-    <string name="version_label">Versión 0.3.0 · Kotlin</string>
+    <string name="version_label">Versión 0.4.0 · Kotlin</string>
     <string name="tab_home">Inicio</string>
     <string name="tab_local">Local</string>
     <string name="tab_cloud">Nube</string>
@@ -116,4 +116,34 @@
     <string name="tg_kind_channel">Canal</string>
     <string name="tg_cloud_title">Telegram</string>
     <string name="tg_no_entries">Todavía no hay archivos de Telegram en el índice. Sube desde Local o reconstruye desde el historial.</string>
+    <string name="swipe_delete">Swipe para borrar</string>
+    <string name="undo">Deshacer</string>
+    <string name="keep">Guardar</string>
+    <string name="close">Cerrar</string>
+    <string name="swipe_hint">Desliza a la izquierda para borrar, a la derecha para guardar</string>
+    <string name="swipe_progress">%1$d de %2$d</string>
+    <string name="swipe_marked">%1$d para borrar</string>
+    <string name="swipe_kept">%1$d guardadas</string>
+    <string name="swipe_free">%1$s por liberar</string>
+    <string name="swipe_badge_delete">BORRAR</string>
+    <string name="swipe_badge_keep">GUARDAR</string>
+    <string name="swipe_done">Revisión terminada</string>
+    <string name="swipe_summary">Guardadas: %1$d · Marcadas para borrar: %2$d · Espacio a liberar: %3$s</string>
+    <string name="swipe_delete_n">Borrar %1$d</string>
+    <string name="swipe_exit_no_delete">Salir sin borrar</string>
+    <string name="swipe_confirm_title">¿Borrar %1$d elementos?</string>
+    <string name="swipe_confirm_body">Se liberarán aproximadamente %1$s. Esta acción no se puede deshacer.</string>
+    <string name="swipe_deleting">Borrando…</string>
+    <string name="swipe_deleted_summary">Guardadas: %1$d · Borradas: %2$d · Espacio liberado: %3$s</string>
+    <string name="swipe_failed">No se pudieron borrar %1$d elementos</string>
+    <string name="swipe_delete_cancelled">Borrado cancelado: no se ha borrado nada.</string>
+    <string name="export_backup">Exportar copia completa cifrada</string>
+    <string name="export_backup_desc">Todos los ajustes, nubes, secretos, histórico y la sesión de Telegram en un archivo .wdfotos cifrado con contraseña, compatible con la app Flutter</string>
+    <string name="import_backup">Importar copia completa cifrada</string>
+    <string name="import_backup_desc">Restaura un archivo .wdfotos con todo, incluida la sesión de Telegram</string>
+    <string name="backup_password">Contraseña de la copia</string>
+    <string name="backup_warning">Este archivo equivale a acceso total a tu cuenta de Telegram y a tus nubes. Guárdalo como una contraseña y no lo compartas.</string>
+    <string name="backup_done">Copia guardada.</string>
+    <string name="backup_imported">Copia importada: ajustes, nubes, secretos, histórico y sesión restaurados.</string>
+    <string name="backup_failed">La copia falló (¿contraseña incorrecta?)</string>
 </resources>

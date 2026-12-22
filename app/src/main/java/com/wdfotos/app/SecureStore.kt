@@ -67,4 +67,7 @@ object SecureStore {
             ""
         }
     }
+
+    fun keys(context: Context): Set<String> =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.keys
 }

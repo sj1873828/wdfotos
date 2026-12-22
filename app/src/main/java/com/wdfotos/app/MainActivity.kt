@@ -19,6 +19,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.WindowInsets
 import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
@@ -68,6 +69,7 @@ class MainActivity : Activity() {
     private var tgCodeRow: LinearLayout? = null
     private var tgPasswordRow: LinearLayout? = null
     private var tgDestinationRow: LinearLayout? = null
+    private var backupPassword: String = 
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,12 +77,28 @@ class MainActivity : Activity() {
         val root = FrameLayout(this).apply { setBackgroundColor(C.surface) }
         pageHost = FrameLayout(this)
         root.addView(pageHost, match())
-        root.addView(buildNavBar(), FrameLayout.LayoutParams(
+        val navBar = buildNavBar()
+        val navParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(64), Gravity.BOTTOM
-        ).apply { setMargins(dp(28), 0, dp(28), dp(12)) })
+        ).apply { setMargins(dp(28), 0, dp(28), dp(12)) }
+        root.addView(navBar, navParams)
         overlayHost = FrameLayout(this).apply { visibility = View.GONE }
         root.addView(overlayHost, match())
+        // Edge-to-edge (targetSdk 36): la cabecera queda bajo la
+        // cortinilla y la píldora bajo los botones de Android si no
+        // se aplican los insets de barras del sistema.
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val bars = insets.getInsets(
+                WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
+            )
+            pageHost.setPadding(0, bars.top, 0, 0)
+            overlayHost.setPadding(0, bars.top, 0, bars.bottom)
+            navParams.bottomMargin = dp(12) + bars.bottom
+            navBar.layoutParams = navParams
+            insets
+        }
         setContentView(root)
+        root.requestApplyInsets()
         TelegramIndex.load(this)
         TdTelegram.addListener {
             runOnUiThread {
@@ -98,6 +116,109 @@ class MainActivity : Activity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (hasPermission()) loadGallery() else showTab(tab)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data ?: return
+        if (resultCode != RESULT_OK) return
+        when (requestCode) {
+            41 -> {
+                val password = backupPassword
+                backupPassword = ""
+                runBackup {
+                    val bytes = WdFotosBackup.exportBytes(this, password)
+                    contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: throw Exception("No se pudo escribir el archivo")
+                    getString(R.string.backup_done)
+                }
+            }
+            42 -> askBackupPassword { password ->
+                runBackup {
+                    val bytes = contentResolver.openInputStream(uri)?.use {
+                        it.readBytes()
+                    } ?: throw Exception("No se pudo leer el archivo")
+                    WdFotosBackup.importBytes(this, bytes, password)
+                    TelegramIndex.load(this)
+                    runOnUiThread { showTab(tab) }
+                    getString(R.string.backup_imported)
+                }
+            }
+        }
+    }
+
+    private fun runBackup(work: () -> String) {
+        val progress = AlertDialog.Builder(this)
+            .setTitle(R.string.backup_password)
+            .setMessage("…")
+            .setCancelable(false)
+            .create()
+        progress.show()
+        Executors.newSingleThreadExecutor().execute {
+            val message = try {
+                work()
+            } catch (e: Exception) {
+                getString(R.string.backup_failed) + ": " + (e.message ?: e.toString())
+            }
+            runOnUiThread {
+                progress.dismiss()
+                toast(message)
+                refreshTelegramStatus()
+            }
+        }
+    }
+
+    private fun askBackupPassword(onPassword: (String) -> Unit) {
+        val input = EditText(this).apply {
+            hint = getString(R.string.backup_password)
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(text(getString(R.string.backup_warning), 14f, C.onVariant))
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.backup_password)
+            .setView(box)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton("OK") { _, _ ->
+                val password = input.text.toString()
+                if (password.isNotEmpty()) onPassword(password)
+            }
+            .show()
+    }
+
+    private fun openSwipeLocal(items: List<MediaItem>, title: String) {
+        if (items.isEmpty()) {
+            toast(getString(R.string.no_local_photos))
+            return
+        }
+        SwipeActivity.localItems = items.sortedBy { it.dateAdded }
+        SwipeActivity.titleText = title
+        startActivity(Intent(this, SwipeActivity::class.java))
+    }
+
+    private fun openSwipeCloud() {
+        TelegramIndex.load(this)
+        if (TelegramIndex.entries.isEmpty()) {
+            toast(getString(R.string.tg_no_entries))
+            return
+        }
+        SwipeActivity.cloudEntries =
+            TelegramIndex.entries.sortedBy { it.date }
+        SwipeActivity.titleText = getString(R.string.swipe_delete)
+        startActivity(Intent(this, SwipeActivity::class.java).apply {
+            putExtra(SwipeActivity.EXTRA_CLOUD, true)
+        })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (hasPermission()) loadGallery()
     }
 
     @Deprecated("Deprecated in Java")
@@ -236,10 +357,11 @@ class MainActivity : Activity() {
         })
         bar.addView(TextView(this).apply {
             text = "wdFotos"
-            textSize = 32f
+            textSize = 30f
             setTextColor(C.onSurface)
-            typeface = Typeface.create("cursive", Typeface.NORMAL)
-            setPadding(dp(6), 0, 0, 0)
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = -0.02f
+            setPadding(dp(10), 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         actions.forEach { bar.addView(it) }
@@ -399,7 +521,7 @@ class MainActivity : Activity() {
             "calendar" -> R.drawable.ic_calendar
             "mosaic" -> R.drawable.ic_mosaic
             "grid" -> R.drawable.ic_grid
-            else -> R.drawable.ic_collections
+            else -> R.drawable.ic_gallery
         })
         viewIcon.setOnClickListener {
             val next = when (style) {
@@ -413,9 +535,16 @@ class MainActivity : Activity() {
         more.setOnClickListener {
             PopupMenu(this, more).apply {
                 menu.add(0, 1, 0, R.string.new_album)
-                menu.add(0, 2, 1, R.string.settings)
+                menu.add(0, 3, 1, R.string.swipe_delete)
+                menu.add(0, 2, 2, R.string.settings)
                 setOnMenuItemClickListener { mi ->
-                    if (mi.itemId == 1) createAlbumDialog() else openSettings()
+                    when (mi.itemId) {
+                        1 -> createAlbumDialog()
+                        3 -> openSwipeLocal(
+                            allItems, getString(R.string.swipe_delete)
+                        )
+                        else -> openSettings()
+                    }
                     true
                 }
                 show()
@@ -764,8 +893,9 @@ class MainActivity : Activity() {
             menu.add(0, 4, 2, checkLabel(
                 R.string.only_encrypted, prefs.getBoolean("onlyEncrypted", false)
             ))
-            menu.add(0, 5, 3, R.string.zoom_in)
-            menu.add(0, 6, 4, R.string.zoom_out)
+            menu.add(0, 7, 3, R.string.swipe_delete)
+            menu.add(0, 5, 4, R.string.zoom_in)
+            menu.add(0, 6, 5, R.string.zoom_out)
             setOnMenuItemClickListener { mi ->
                 when (mi.itemId) {
                     1 -> openChooseAlbum()
@@ -781,6 +911,13 @@ class MainActivity : Activity() {
                             "onlyEncrypted", !prefs.getBoolean("onlyEncrypted", false)
                         ).apply()
                         showTab(tab)
+                    }
+                    7 -> if (local) {
+                        val items = if (localBucket == null) allItems
+                            else allItems.filter { it.bucket == localBucket }
+                        openSwipeLocal(items, getString(R.string.swipe_delete))
+                    } else {
+                        openSwipeCloud()
                     }
                     5 -> {
                         prefs.edit().putInt(colKey, (columns(colKey, 3) - 1).coerceAtLeast(2)).apply()
@@ -1042,6 +1179,32 @@ class MainActivity : Activity() {
                 getString(R.string.encryption_desc)
             ) { toastPhase(3) })
             column.addView(listRow(
+                R.drawable.ic_lock, getString(R.string.export_backup),
+                getString(R.string.export_backup_desc)
+            ) {
+                askBackupPassword { password ->
+                    backupPassword = password
+                    startActivityForResult(
+                        Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "application/octet-stream"
+                            putExtra(Intent.EXTRA_TITLE, "wdfotos-copia.wdfotos")
+                        }, 41
+                    )
+                }
+            })
+            column.addView(listRow(
+                R.drawable.ic_refresh, getString(R.string.import_backup),
+                getString(R.string.import_backup_desc)
+            ) {
+                startActivityForResult(
+                    Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }, 42
+                )
+            })
+            column.addView(listRow(
                 R.drawable.ic_album, getString(R.string.about),
                 getString(R.string.version_label)
             ))
@@ -1104,6 +1267,15 @@ class MainActivity : Activity() {
                 row.addView(texts, LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
                 ))
+                row.addView(iconButton(R.drawable.ic_gallery).apply {
+                    contentDescription = getString(R.string.swipe_delete)
+                    setOnClickListener {
+                        openSwipeLocal(
+                            items,
+                            getString(R.string.swipe_delete) + " · " + name
+                        )
+                    }
+                })
                 column.addView(row)
             }
         }
@@ -1111,6 +1283,13 @@ class MainActivity : Activity() {
 
     private fun openAlbum(name: String, items: List<MediaItem>) {
         openOverlay(name) { column ->
+            column.addView(listRow(
+                R.drawable.ic_gallery, getString(R.string.swipe_delete)
+            ) {
+                openSwipeLocal(
+                    items, getString(R.string.swipe_delete) + " · " + name
+                )
+            })
             if (items.isEmpty()) {
                 column.addView(text(getString(R.string.no_local_photos), 15f, C.onVariant)
                     .apply { setPadding(dp(20), dp(16), dp(20), 0) })

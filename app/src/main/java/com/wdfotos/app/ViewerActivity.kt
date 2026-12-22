@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -50,9 +51,14 @@ class ViewerActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(6), dp(8), dp(6))
         }
-        val back = Button(this).apply {
-            text = "‹ ${getString(R.string.back)}"
-            isAllCaps = false
+        // Solo la flecha ←, sin texto, como en pho.
+        val back = ImageView(this).apply {
+            setImageResource(R.drawable.ic_back)
+            setColorFilter(Color.WHITE)
+            contentDescription = getString(R.string.back)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+            isClickable = true
             setOnClickListener { finish() }
         }
         header.addView(back)
@@ -142,7 +148,15 @@ class ViewerActivity : Activity() {
             }
         }
 
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val bars = insets.getInsets(
+                WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
+            )
+            root.setPadding(0, bars.top, 0, bars.bottom)
+            insets
+        }
         setContentView(root)
+        root.requestApplyInsets()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

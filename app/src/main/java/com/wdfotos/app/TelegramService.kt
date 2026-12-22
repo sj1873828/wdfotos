@@ -321,6 +321,66 @@ object TelegramService {
         )
     }
 
+    // Borrado de una entrada como en pho: mensaje original y preview,
+    // por la vía que la subió primero y la otra de respaldo (ids del
+    // bot convertidos <<20 para TDLib). La entrada local se retira
+    // siempre; devuelve false si Telegram no confirmó el borrado.
+    fun deleteEntry(context: Context, entry: TelegramEntry): Boolean {
+        val chatId = entry.chatId ?: TelegramSettings.botChatId(context)
+            .toLongOrNull() ?: 0L
+        val ids = listOfNotNull(entry.originalMessageId, entry.previewMessageId)
+            .filter { it != 0L }
+        var confirmed = ids.isEmpty()
+        if (ids.isNotEmpty() && chatId != 0L) {
+            val fromBot = entry.viaClient == false ||
+                (entry.viaClient == null && entry.chatTitle == null)
+            fun viaBot(): Boolean {
+                val token = TelegramSettings.botToken(context)
+                if (token.isEmpty()) return false
+                var ok = true
+                for (id in ids) {
+                    try {
+                        val url = URL(
+                            "https://api.telegram.org/bot$token/deleteMessage" +
+                                "?chat_id=$chatId&message_id=$id"
+                        )
+                        val connection = url.openConnection() as HttpURLConnection
+                        connection.connectTimeout = 30_000
+                        connection.readTimeout = 30_000
+                        val body = try {
+                            connection.inputStream.bufferedReader().readText()
+                        } catch (e: Exception) {
+                            connection.errorStream?.bufferedReader()?.readText() ?: ""
+                        }
+                        if (!JSONObject(body).optBoolean("ok")) ok = false
+                    } catch (e: Exception) {
+                        ok = false
+                    }
+                }
+                return ok
+            }
+            fun viaClient(shift: Boolean): Boolean {
+                if (!TelegramSettings.clientConfigured(context)) return false
+                return try {
+                    if (!TdTelegram.ensureAuthorized(context)) return false
+                    val tdIds = ids.map { if (shift) it shl 20 else it }
+                        .toLongArray()
+                    TdTelegram.deleteMessages(chatId, tdIds)
+                    true
+                } catch (e: Exception) {
+                    false
+                }
+            }
+            confirmed = if (fromBot) {
+                viaBot() || viaClient(shift = true) || viaClient(shift = false)
+            } else {
+                viaClient(shift = false) || viaBot()
+            }
+        }
+        TelegramIndex.remove(context, entry.key)
+        return confirmed
+    }
+
     fun testBot(context: Context): String {
         val token = TelegramSettings.botToken(context)
         val url = URL("https://api.telegram.org/bot$token/getMe")

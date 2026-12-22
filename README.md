@@ -84,3 +84,13 @@ como descarga pública `apk-latest`. En local: JDK 17 y
   destino (50 últimos / Ver todos), subida cifrada opaca sin texto, bot
   de respaldo, índice y previews como en pho, Nube → Telegram con
   diagnóstico, descarga descifrada y reconstrucción desde el historial.
+- 0.4.0: insets edge-to-edge (cabecera bajo la cortinilla y píldora bajo
+  los botones de Android corregidos), cabecera como pho (flor + wdFotos
+  en negrita, icono galería y tres puntos) y atrás solo flecha. Swipe
+  para borrar/guardar como pho en Inicio, Local, Nube, álbumes y
+  Sincronizar → Carpeta local: izquierda marca borrar, derecha guarda,
+  nada se borra hasta la confirmación final (local vía MediaStore con
+  confirmación del sistema; Telegram borra original y preview).
+  Copia completa `.wdfotos` compatible total con pho: importar y
+  exportar ajustes, nubes y sus contraseñas, credenciales Telegram,
+  histórico y sesión TDLib, cifrada con contraseña (WDF1).

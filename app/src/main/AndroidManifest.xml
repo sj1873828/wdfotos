@@ -25,6 +25,10 @@
             </intent-filter>
         </activity>
         <activity
+            android:name=".SwipeActivity"
+            android:exported="false"
+            android:label="@string/app_name" />
+        <activity
             android:name=".ViewerActivity"
             android:exported="false"
             android:label="@string/app_name" />

@@ -282,6 +282,23 @@ object TelegramIndex {
         return true
     }
 
+    @Synchronized
+    fun remove(context: Context, key: String) {
+        load(context)
+        val entry = entries.firstOrNull { it.key == key }
+        entries = entries.filter { it.key != key }
+        save(context)
+        if (entry != null) {
+            try { previewFile(context, entry)?.delete() } catch (e: Exception) { }
+        }
+    }
+
+    @Synchronized
+    fun replaceAll(context: Context, newEntries: List<TelegramEntry>) {
+        entries = newEntries.sortedByDescending { it.uploadedAt }
+        save(context)
+    }
+
     fun containsFingerprint(fingerprint: String): Boolean =
         entries.any { it.fingerprint == fingerprint }
 
