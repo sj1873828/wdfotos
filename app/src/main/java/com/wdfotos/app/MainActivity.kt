@@ -270,8 +270,15 @@ class MainActivity : Activity() {
                 toast(getString(R.string.tg_no_entries))
                 return
             }
-            SwipeActivity.cloudEntries =
-                TelegramIndex.entries.sortedBy { it.date }
+            SwipeActivity.cloudEntries = TelegramIndex.entries
+                .filter {
+                    when (mediaFilter(2)) {
+                        "images" -> !it.isVideo
+                        "videos" -> it.isVideo
+                        else -> true
+                    }
+                }
+                .sortedBy { it.date }
             SwipeActivity.titleText =
                 getString(R.string.swipe_delete) + " · Telegram"
             startActivity(Intent(this, SwipeActivity::class.java).apply {
@@ -284,7 +291,15 @@ class MainActivity : Activity() {
                 toast(getString(R.string.webdav_no_entries))
                 return
             }
-            SwipeActivity.webdavEntries = entries.sortedBy { it.dateMillis }
+            SwipeActivity.webdavEntries = entries
+                .filter {
+                    when (mediaFilter(2)) {
+                        "images" -> !it.isVideo
+                        "videos" -> it.isVideo
+                        else -> true
+                    }
+                }
+                .sortedBy { it.dateMillis }
             SwipeActivity.webdavStorage = selected
             SwipeActivity.titleText =
                 getString(R.string.swipe_delete) + " · " + selected.name
@@ -1242,12 +1257,15 @@ class MainActivity : Activity() {
             PopupMenu(this, more).apply {
                 menu.add(0, 1, 0, R.string.new_album)
                 menu.add(0, 3, 1, R.string.swipe_delete)
-                menu.add(0, 2, 2, R.string.settings)
+                addMediaFilterItems(menu, 0, 2)
+                menu.add(0, 2, 5, R.string.settings)
                 setOnMenuItemClickListener { mi ->
-                    when (mi.itemId) {
-                        1 -> createAlbumDialog()
-                        3 -> openSwipeLocal(
-                            allItems, getString(R.string.swipe_delete)
+                    when {
+                        handleMediaFilter(mi.itemId, 0) -> { }
+                        mi.itemId == 1 -> createAlbumDialog()
+                        mi.itemId == 3 -> openSwipeLocal(
+                            filteredLocal(allItems, 0),
+                            getString(R.string.swipe_delete)
                         )
                         else -> openSettings()
                     }
@@ -1261,11 +1279,12 @@ class MainActivity : Activity() {
             root.addView(permissionBlock())
             return root
         }
+        val homeItems = filteredLocal(allItems, 0)
         val body = when (style) {
-            "grid" -> gridView(allItems, columns("localColumns", 3))
-            "mosaic" -> scrollBody { mosaicInto(it, allItems) }
-            "calendar" -> scrollBody { calendarInto(it, allItems) }
-            else -> scrollBody { sectionsInto(it) }
+            "grid" -> gridView(homeItems, columns("localColumns", 3))
+            "mosaic" -> scrollBody { mosaicInto(it, homeItems) }
+            "calendar" -> scrollBody { calendarInto(it, homeItems) }
+            else -> scrollBody { sectionsInto(it, homeItems) }
         }
         root.addView(body, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
@@ -1320,7 +1339,7 @@ class MainActivity : Activity() {
         column.addView(horizontalRow(items, sizeDp))
     }
 
-    private fun sectionsInto(column: LinearLayout) {
+    private fun sectionsInto(column: LinearLayout, items: List<MediaItem>) {
         val now = Calendar.getInstance()
         val fmt = SimpleDateFormat("EEEE, d 'de' MMMM 'de' yyyy", Locale("es"))
         column.addView(text(fmt.format(Date()), 14f, C.onVariant).apply {
@@ -1329,13 +1348,13 @@ class MainActivity : Activity() {
         fun cal(item: MediaItem) = Calendar.getInstance().apply {
             timeInMillis = item.dateAdded * 1000
         }
-        val memories = allItems.filter {
+        val memories = items.filter {
             val c = cal(it)
             c.get(Calendar.YEAR) < now.get(Calendar.YEAR) &&
                 c.get(Calendar.MONTH) == now.get(Calendar.MONTH)
         }.take(30)
         section(column, getString(R.string.memories), memories, 150)
-        val pinned = allItems.filter { pinnedIds().contains(it.id) }
+        val pinned = items.filter { pinnedIds().contains(it.id) }
         if (pinned.isEmpty()) {
             column.addView(sectionTitle(getString(R.string.pinned)))
             column.addView(text(getString(R.string.no_pinned), 14f, C.onVariant).apply {
@@ -1370,18 +1389,18 @@ class MainActivity : Activity() {
                 addView(row)
             })
         }
-        val today = allItems.filter {
+        val today = items.filter {
             val c = cal(it)
             c.get(Calendar.YEAR) == now.get(Calendar.YEAR) &&
                 c.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
         }
-        val week = allItems.filter {
+        val week = items.filter {
             it.dateAdded * 1000 > System.currentTimeMillis() - 7L * 24 * 3600 * 1000
         }.take(30)
         section(column, getString(R.string.today), today)
         section(column, getString(R.string.this_week), week)
-        section(column, getString(R.string.recent), allItems.take(30))
-        if (allItems.isEmpty()) {
+        section(column, getString(R.string.recent), items.take(30))
+        if (items.isEmpty()) {
             column.addView(text(getString(R.string.empty), 15f, C.onVariant).apply {
                 gravity = Gravity.CENTER
                 setPadding(dp(32), dp(48), dp(32), 0)
@@ -1681,8 +1700,10 @@ class MainActivity : Activity() {
             root.addView(permissionBlock())
             return root
         }
-        val items = if (localBucket == null) allItems
-            else allItems.filter { it.bucket == localBucket }
+        val items = filteredLocal(
+            if (localBucket == null) allItems
+            else allItems.filter { it.bucket == localBucket }, 1
+        )
         if (items.isEmpty()) {
             root.addView(text(getString(R.string.no_local_photos), 15f, C.onVariant).apply {
                 gravity = Gravity.CENTER
@@ -1716,9 +1737,13 @@ class MainActivity : Activity() {
                 R.string.only_encrypted, prefs.getBoolean("onlyEncrypted", false)
             ))
             menu.add(0, 7, 3, R.string.swipe_delete)
-            menu.add(0, 5, 4, R.string.zoom_in)
-            menu.add(0, 6, 5, R.string.zoom_out)
+            addMediaFilterItems(menu, if (local) 1 else 2, 4)
+            menu.add(0, 5, 7, R.string.zoom_in)
+            menu.add(0, 6, 8, R.string.zoom_out)
             setOnMenuItemClickListener { mi ->
+                if (handleMediaFilter(mi.itemId, if (local) 1 else 2)) {
+                    return@setOnMenuItemClickListener true
+                }
                 when (mi.itemId) {
                     1 -> openChooseAlbum()
                     2 -> {
@@ -1735,8 +1760,10 @@ class MainActivity : Activity() {
                         showTab(tab)
                     }
                     7 -> if (local) {
-                        val items = if (localBucket == null) allItems
-                            else allItems.filter { it.bucket == localBucket }
+                        val items = filteredLocal(
+                            if (localBucket == null) allItems
+                            else allItems.filter { it.bucket == localBucket }, 1
+                        )
                         openSwipeLocal(items, getString(R.string.swipe_delete))
                     } else {
                         openSwipeCloud()
@@ -1758,6 +1785,50 @@ class MainActivity : Activity() {
 
     private fun checkLabel(res: Int, checked: Boolean): String =
         (if (checked) "✓ " else "") + getString(res)
+
+    // Filtro Todo / Solo imágenes / Solo vídeos de los menús de tres
+    // puntos, persistente por pestaña (Inicio, Local, Nube y
+    // Sincronizar cada una con el suyo).
+    private fun mediaFilter(tabIndex: Int): String =
+        prefs.getString("mediaFilter$tabIndex", "all") ?: "all"
+
+    private fun addMediaFilterItems(menu: android.view.Menu, tabIndex: Int, order: Int) {
+        val current = mediaFilter(tabIndex)
+        menu.add(0, 900, order, checkLabelText(R.string.filter_everything, current == "all"))
+        menu.add(0, 901, order + 1, checkLabelText(R.string.filter_only_images, current == "images"))
+        menu.add(0, 902, order + 2, checkLabelText(R.string.filter_only_videos, current == "videos"))
+    }
+
+    private fun checkLabelText(res: Int, checked: Boolean): String =
+        (if (checked) "✓ " else "") + getString(res)
+
+    private fun handleMediaFilter(itemId: Int, tabIndex: Int): Boolean {
+        val value = when (itemId) {
+            900 -> "all"; 901 -> "images"; 902 -> "videos"; else -> return false
+        }
+        prefs.edit().putString("mediaFilter$tabIndex", value).apply()
+        clearSelection()
+        showTab(tabIndex)
+        return true
+    }
+
+    private fun filteredLocal(items: List<MediaItem>, tabIndex: Int): List<MediaItem> =
+        when (mediaFilter(tabIndex)) {
+            "images" -> items.filter { !it.isVideo }
+            "videos" -> items.filter { it.isVideo }
+            else -> items
+        }
+
+    private fun filteredCloud(items: List<CloudItem>, tabIndex: Int): List<CloudItem> =
+        when (mediaFilter(tabIndex)) {
+            "images" -> items.filter {
+                !(it.telegram?.isVideo ?: it.webdav?.isVideo ?: false)
+            }
+            "videos" -> items.filter {
+                it.telegram?.isVideo ?: it.webdav?.isVideo ?: false
+            }
+            else -> items
+        }
 
     private fun cloudEmpty(): View {
         val box = LinearLayout(this).apply {
@@ -1831,11 +1902,23 @@ class MainActivity : Activity() {
         header.addView(text(getString(R.string.cloud_sync), 28f).apply {
             maxLines = 1
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        header.addView(iconButton(R.drawable.ic_settings).apply {
-            setOnClickListener { openSettings() }
-        })
+        val syncMore = iconButton(R.drawable.ic_more_vert)
+        syncMore.setOnClickListener {
+            PopupMenu(this, syncMore).apply {
+                addMediaFilterItems(menu, 3, 0)
+                menu.add(0, 2, 3, R.string.settings)
+                setOnMenuItemClickListener { mi ->
+                    if (!handleMediaFilter(mi.itemId, 3)) openSettings()
+                    true
+                }
+                show()
+            }
+        }
+        header.addView(syncMore)
         header.addView(text(
-            getString(R.string.not_sync_count, unsynced.size), 13f, C.onVariant
+            getString(
+                R.string.not_sync_count, filteredLocal(unsynced, 3).size
+            ), 13f, C.onVariant
         ).apply { setPadding(dp(4), 0, dp(8), 0) })
         root.addView(header)
         val row1 = LinearLayout(this).apply {
@@ -1885,7 +1968,8 @@ class MainActivity : Activity() {
                     ),
                 14f, C.onVariant
             ).apply { setPadding(dp(16), 0, dp(16), dp(8)) })
-            if (unsynced.isEmpty()) {
+            val shownUnsynced = filteredLocal(unsynced, 3)
+            if (shownUnsynced.isEmpty()) {
                 root.addView(text(
                     getString(R.string.all_synced), 15f, C.onVariant
                 ).apply {
@@ -1894,7 +1978,7 @@ class MainActivity : Activity() {
                 })
             } else {
                 root.addView(
-                    gridView(unsynced, columns("localColumns", 3)),
+                    gridView(shownUnsynced, columns("localColumns", 3)),
                     LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
                     )
@@ -2981,7 +3065,7 @@ class MainActivity : Activity() {
 
     private fun cloudItems(storage: CloudStorage): List<CloudItem> {
         val onlyEncrypted = prefs.getBoolean("onlyEncrypted", false)
-        return if (storage.isTelegram) {
+        val items = if (storage.isTelegram) {
             TelegramIndex.load(this)
             TelegramIndex.entries
                 .filter { !onlyEncrypted || it.encrypted }
@@ -2995,6 +3079,7 @@ class MainActivity : Activity() {
                 .filter { !onlyEncrypted || it.encrypted }
                 .map { CloudItem(it.dateMillis, null, it) }
         }
+        return filteredCloud(items, 2)
     }
 
     private fun parseIsoMillis(text: String): Long {

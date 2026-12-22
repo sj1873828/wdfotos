@@ -3,6 +3,7 @@ package com.wdfotos.app
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.util.Size
 import org.json.JSONObject
@@ -460,7 +461,73 @@ object TelegramService {
         if (!outFile.isFile || outFile.length() == 0L) {
             throw Exception("Telegram: no se pudo preparar el archivo para abrirlo.")
         }
+        // Si la entrada no tenía preview, se crea ahora desde el
+        // archivo ya descargado/descifrado y queda guardada en la app
+        // (índice + telegram_previews), para que la rejilla de Nube la
+        // muestre al volver. Un fallo aquí nunca impide abrirlo.
+        ensurePreviewFromDownloaded(context, entry, outFile)
         return outFile
+    }
+
+
+    // Crea y guarda la preview de una entrada de Telegram a partir
+    // del archivo descargado (imagen o fotograma del vídeo), solo si
+    // todavía no tiene una en el dispositivo. Actualiza el índice y
+    // dispara la réplica WebDAV si está configurada.
+    private fun ensurePreviewFromDownloaded(
+        context: Context, entry: TelegramEntry, file: File
+    ) {
+        try {
+            TelegramIndex.load(context)
+            val current = TelegramIndex.entries.firstOrNull { it.key == entry.key }
+                ?: entry
+            if (TelegramIndex.previewFile(context, current) != null) return
+            val bitmap = if (current.isVideo) {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(file.absolutePath)
+                    retriever.getFrameAtTime(
+                        1_000_000L,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                    ) ?: retriever.getFrameAtTime(
+                        0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                    )
+                } finally {
+                    try { retriever.release() } catch (e: Exception) { }
+                }
+            } else {
+                Thumbnails.decodeSampledFile(file, 320)
+            } ?: return
+            val scaled = scaleToMaxSide(bitmap, 320)
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
+            val jpeg = out.toByteArray()
+            if (jpeg.isEmpty()) return
+            val messageId = current.originalMessageId ?: return
+            val thumbFile = TelegramIndex.savePreview(
+                context, current.chatId ?: 0L, messageId, jpeg
+            )
+            if (current.thumbFile != thumbFile) {
+                TelegramIndex.upsert(context, current.copy(thumbFile = thumbFile))
+            }
+            WebDavService.syncReplicaQuietly(context)
+        } catch (e: Exception) {
+            TelegramIndex.recordError(
+                "Preview de «${entry.name}» no creada al descargar: ${e.message}"
+            )
+        }
+    }
+
+    private fun scaleToMaxSide(bitmap: Bitmap, maxSide: Int): Bitmap {
+        val longest = maxOf(bitmap.width, bitmap.height)
+        if (longest <= maxSide) return bitmap
+        val factor = maxSide.toFloat() / longest
+        return Bitmap.createScaledBitmap(
+            bitmap,
+            (bitmap.width * factor).toInt().coerceAtLeast(1),
+            (bitmap.height * factor).toInt().coerceAtLeast(1),
+            true
+        )
     }
 
     // Reconstruye índice y previews desde el historial del chat destino

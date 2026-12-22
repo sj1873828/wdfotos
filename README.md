@@ -144,3 +144,12 @@ como descarga pública `apk-latest`. En local: JDK 17 y
   comprueba que el archivo descargado existe, se borra la copia local
   caducada y se vuelve a descargar, el visor decodifica el archivo
   local directamente y los errores ya no muestran rutas internas.
+- 0.6.2: en Telegram, si se abre una imagen o vídeo que no tenía
+  preview, al descargarse y descifrarse se crea su preview (fotograma
+  en el caso del vídeo) y queda guardada en la app, unida a chat y
+  mensaje en el índice, para que la rejilla de Nube la muestre al
+  volver; la réplica WebDAV se dispara si está configurada. En todas
+  las pestañas (Inicio, Local, Nube y Sincronizar) el menú de tres
+  puntos verticales añade Todo / Solo imágenes / Solo vídeos, con la
+  opción elegida marcada y guardada por pestaña, aplicada a rejillas,
+  mosaico, secciones, calendario y swipe.
