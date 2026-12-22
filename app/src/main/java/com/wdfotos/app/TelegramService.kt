@@ -263,7 +263,7 @@ object TelegramService {
             } ?: return null
             val out = ByteArrayOutputStream()
             bitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)
-            out.toByteArray().takeIf { it.isNotEmpty() }
+            out.toByteArray(Charsets.UTF_8).takeIf { it.isNotEmpty() }
         } catch (e: Exception) {
             null
         }
@@ -288,7 +288,7 @@ object TelegramService {
             fun field(name: String, value: String) {
                 out.write(
                     "--$boundary\r\nContent-Disposition: form-data; " +
-                        "name=\"$name\"\r\n\r\n$value\r\n".toByteArray()
+                        "name=\"$name\"\r\n\r\n$value\r\n".toByteArray(Charsets.UTF_8)
                 )
             }
             field("chat_id", TelegramSettings.botChatId(context))
@@ -296,10 +296,10 @@ object TelegramService {
             out.write(
                 "--$boundary\r\nContent-Disposition: form-data; name=\"document\"; " +
                     "filename=\"$remoteName\"\r\nContent-Type: application/octet-stream\r\n\r\n"
-                    .toByteArray()
+                    .toByteArray(Charsets.UTF_8)
             )
             file.inputStream().use { it.copyTo(out) }
-            out.write("\r\n--$boundary--\r\n".toByteArray())
+            out.write("\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8))
         }
         val body = try {
             connection.inputStream.bufferedReader().readText()
@@ -541,6 +541,6 @@ object TelegramService {
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
         val out = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, 80, out)
-        return out.toByteArray().takeIf { it.isNotEmpty() }
+        return out.toByteArray(Charsets.UTF_8).takeIf { it.isNotEmpty() }
     }
 }
