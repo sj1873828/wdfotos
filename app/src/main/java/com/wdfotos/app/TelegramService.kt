@@ -416,6 +416,9 @@ object TelegramService {
             entry.chatId ?: 0L, tdMessageId, onProgress
         )
         val downloaded = File(path)
+        if (!downloaded.isFile || downloaded.length() == 0L) {
+            throw Exception("Telegram: el archivo descargado no está en el dispositivo; inténtalo de nuevo.")
+        }
         val outDir = File(context.cacheDir, "telegram_open").apply { mkdirs() }
         // Nombre único por mensaje y con la extensión real: si el
         // descifrado queda como .bin o sin extensión, VideoView no
@@ -431,8 +434,8 @@ object TelegramService {
         val wantedExt = when {
             entry.isVideo && currentExt !in videoExts ->
                 if (mimeExt in videoExts) mimeExt else "mp4"
-            !entry.isVideo && currentExt !in imageExts && mimeExt in imageExts ->
-                mimeExt
+            !entry.isVideo && currentExt !in imageExts ->
+                if (mimeExt in imageExts) mimeExt else "jpg"
             else -> null
         }
         if (wantedExt != null) {
@@ -453,6 +456,9 @@ object TelegramService {
             downloaded.inputStream().use { input ->
                 outFile.outputStream().use { out -> input.copyTo(out) }
             }
+        }
+        if (!outFile.isFile || outFile.length() == 0L) {
+            throw Exception("Telegram: no se pudo preparar el archivo para abrirlo.")
         }
         return outFile
     }

@@ -138,3 +138,9 @@ como descarga pública `apk-latest`. En local: JDK 17 y
   con ⓘ, descarga de nube bajo demanda). Sincronización automática real
   en segundo plano con JobScheduler: activable, intervalo de 1 h a 1
   semana, solo Wi-Fi, solo cargando, última sincronización y resultado.
+- 0.6.1: tocar una imagen o vídeo de Telegram en Nube lo descarga,
+  lo descifra y lo abre a pantalla completa. Corregida la ruta local
+  caducada de TDLib que se enseñaba abajo y no abría la imagen: se
+  comprueba que el archivo descargado existe, se borra la copia local
+  caducada y se vuelve a descargar, el visor decodifica el archivo
+  local directamente y los errores ya no muestran rutas internas.

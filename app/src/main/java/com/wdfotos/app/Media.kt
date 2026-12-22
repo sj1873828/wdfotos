@@ -117,6 +117,22 @@ object Thumbnails {
         }
     }
 
+    fun decodeSampledFile(file: java.io.File, maxSide: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        var width = bounds.outWidth
+        var height = bounds.outHeight
+        while (width / 2 >= maxSide && height / 2 >= maxSide) {
+            width /= 2; height /= 2; sample *= 2
+        }
+        return BitmapFactory.decodeFile(
+            file.absolutePath,
+            BitmapFactory.Options().apply { inSampleSize = sample }
+        )
+    }
+
     fun decodeSampled(context: Context, uri: Uri, maxSide: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use {

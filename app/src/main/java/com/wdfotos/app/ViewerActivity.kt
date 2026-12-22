@@ -242,7 +242,7 @@ class ViewerActivity : Activity() {
         } else {
             ""
         }
-        infoText.text = listOf(page.name, page.cloud)
+        infoText.text = listOf(page.name.substringAfterLast('/'), page.cloud)
             .filter { it.isNotEmpty() }.joinToString(" · ")
         counterText.text = getString(
             R.string.viewer_counter, index + 1, list.size
@@ -374,7 +374,14 @@ class ViewerActivity : Activity() {
             ) * 2
             Executors.newSingleThreadExecutor().execute {
                 val bitmap = try {
-                    Thumbnails.decodeSampled(this, uri, maxSide)
+                    if (uri.scheme == "file") {
+                        val f = java.io.File(uri.path ?: "")
+                        if (f.isFile && f.length() > 0) {
+                            Thumbnails.decodeSampledFile(f, maxSide)
+                        } else null
+                    } else {
+                        Thumbnails.decodeSampled(this, uri, maxSide)
+                    }
                 } catch (e: Exception) {
                     null
                 }
@@ -402,9 +409,8 @@ class ViewerActivity : Activity() {
                             )
                         }
                     } else {
-                        Toast.makeText(
-                            this, R.string.error_open, Toast.LENGTH_SHORT
-                        ).show()
+                        statusText.text = getString(R.string.error_open)
+                        statusText.visibility = View.VISIBLE
                     }
                 }
             }

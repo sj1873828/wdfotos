@@ -2530,6 +2530,20 @@ class MainActivity : Activity() {
         }
     }
 
+    // Nunca enseñar rutas internas (/data/data/...) al usuario.
+    private fun friendlyError(e: Exception): String {
+        val msg = e.message ?: ""
+        return if (msg.contains("/data/") || msg.contains("cacheDir") ||
+            e is java.io.FileNotFoundException
+        ) {
+            getString(R.string.error_open)
+        } else if (msg.isNotEmpty()) {
+            msg
+        } else {
+            getString(R.string.error_open)
+        }
+    }
+
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
@@ -3690,7 +3704,7 @@ class MainActivity : Activity() {
                 TelegramIndex.recordError(e.message ?: e.toString())
                 runOnUiThread {
                     progress.dismiss()
-                    toast(e.message ?: e.toString())
+                    toast(friendlyError(e))
                 }
             }
         }

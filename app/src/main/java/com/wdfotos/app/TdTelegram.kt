@@ -411,8 +411,9 @@ object TdTelegram {
             ?: throw Exception("Telegram: el mensaje no contiene un archivo")
         fun completedPath(f: TdApi.File): String? {
             val local = f.local
+            val f = local?.path?.let { java.io.File(it) }
             return if (local != null && local.isDownloadingCompleted &&
-                !local.path.isNullOrEmpty()
+                f != null && f.isFile && f.length() > 0
             ) {
                 local.path
             } else {
@@ -420,6 +421,9 @@ object TdTelegram {
             }
         }
         completedPath(file)?.let { return it }
+        if (file.local?.isDownloadingCompleted == true) {
+            try { request(TdApi.DeleteFile(file.id)) } catch (e: Exception) { }
+        }
         val total = if (file.expectedSize > 0) file.expectedSize else file.size
         val started = request(
             TdApi.DownloadFile(file.id, 32, 0, 0, false)
