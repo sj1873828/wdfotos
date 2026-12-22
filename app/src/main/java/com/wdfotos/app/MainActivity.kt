@@ -69,7 +69,7 @@ class MainActivity : Activity() {
     private var tgCodeRow: LinearLayout? = null
     private var tgPasswordRow: LinearLayout? = null
     private var tgDestinationRow: LinearLayout? = null
-    private var backupPassword: String = 
+    private var backupPassword: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
