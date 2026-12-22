@@ -46,6 +46,17 @@ Autor: Ángel
    de las nubes viven solo en el almacén seguro (`storage_pw_<id>`).
 4. **Revisión deslizando**: swipe para borrar en Inicio, Local, Nube, álbumes
    y carpeta local, sin borrar nada hasta la confirmación final.
+5. **Selección y sincronización** (0.6.0): multiselección en Inicio, Local,
+   Nube (Telegram y WebDAV), álbumes, calendario y Sincronizar, con hoja
+   inferior de acciones (Compartir, Cifrar, Eliminar, Subir a la nube
+   seleccionada y Subir a Telegram); en Nube, Eliminar borra de Telegram
+   (original, preview e índice) o de WebDAV según la nube, y desde Local o
+   WebDAV también se puede eliminar además de Telegram. Swipe de revisión
+   también sobre la nube WebDAV seleccionada. Visor deslizable entre fotos
+   y vídeos con contador, flechas e información completa, descargando de
+   la nube bajo demanda. Sincronización automática real con JobScheduler
+   del sistema (sin librerías): intervalo, solo Wi-Fi y solo cargando,
+   persistente tras reiniciar y con última pasada visible en Ajustes.
 
 ## Tamaño mínimo
 
@@ -115,3 +126,15 @@ como descarga pública `apk-latest`. En local: JDK 17 y
   borrar nubes WebDAV; Sincronizar sube las nuevas a la nube
   seleccionada y muestra las que faltan; réplica del índice y previews
   de Telegram automática y manual.
+- 0.6.0: modo selección completo y multiselección en Local, Nube,
+  Inicio, álbumes, calendario y Sincronizar (pulsación larga → Seleccionar,
+  tocar alterna, hoja inferior con Compartir/Cifrar/Eliminar/Subir/Subir a
+  Telegram, seleccionar todo y cerrar; atrás limpia la selección). Borrar
+  en multiselección elimina también de Telegram: en Nube Telegram borra
+  original, preview e índice; desde Local y WebDAV la opción «Eliminar
+  también de Telegram» borra además lo subido que coincide. Swipe de
+  revisión también sobre la nube WebDAV seleccionada. Visor deslizable
+  entre fotos y vídeos (deslizar o flechas, contador, información completa
+  con ⓘ, descarga de nube bajo demanda). Sincronización automática real
+  en segundo plano con JobScheduler: activable, intervalo de 1 h a 1
+  semana, solo Wi-Fi, solo cargando, última sincronización y resultado.

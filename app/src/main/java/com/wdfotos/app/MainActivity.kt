@@ -13,7 +13,9 @@ import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -74,6 +76,18 @@ class MainActivity : Activity() {
     private var webdavLoadedFor: String = ""
     private var webdavLoadingFor: String = ""
     private var webdavError: String = ""
+    private lateinit var selectionHost: FrameLayout
+    private lateinit var navBarView: View
+    private var bottomInset = 0
+    // Multiselección: 0 local, 1 Telegram, 2 WebDAV.
+    private var selKind = -1
+    private var selStorage: CloudStorage? = null
+    private val selLocal = LinkedHashSet<Long>()
+    private val selCloud = LinkedHashMap<String, CloudItem>()
+    private var selScopeLocal: List<MediaItem> = emptyList()
+    private var selScopeCloud: List<CloudItem> = emptyList()
+    private var pendingTelegramDelete: List<TelegramEntry> = emptyList()
+    private var autoSyncChecked = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,12 +96,15 @@ class MainActivity : Activity() {
         pageHost = FrameLayout(this)
         root.addView(pageHost, match())
         val navBar = buildNavBar()
+        navBarView = navBar
         val navParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(64), Gravity.BOTTOM
         ).apply { setMargins(dp(28), 0, dp(28), dp(12)) }
         root.addView(navBar, navParams)
         overlayHost = FrameLayout(this).apply { visibility = View.GONE }
         root.addView(overlayHost, match())
+        selectionHost = FrameLayout(this).apply { visibility = View.GONE }
+        root.addView(selectionHost, match())
         // Edge-to-edge (targetSdk 36): la cabecera queda bajo la
         // cortinilla y la píldora bajo los botones de Android si no
         // se aplican los insets de barras del sistema.
@@ -97,6 +114,8 @@ class MainActivity : Activity() {
             )
             pageHost.setPadding(0, bars.top, 0, 0)
             overlayHost.setPadding(0, bars.top, 0, bars.bottom)
+            bottomInset = bars.bottom
+            if (isSelecting()) showSelectionBar()
             navParams.bottomMargin = dp(12) + bars.bottom
             navBar.layoutParams = navParams
             insets
@@ -113,6 +132,7 @@ class MainActivity : Activity() {
         if (TelegramSettings.clientConfigured(this)) TdTelegram.start(this)
         // Réplica automática del índice de Telegram en WebDAV.
         WebDavService.syncReplicaQuietly(this)
+        AutoSync.schedule(this)
         showTab(0)
         if (hasPermission()) loadGallery() else requestPermissions(requiredPermissions(), 1)
     }
@@ -127,6 +147,34 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 78) {
+            val pending = pendingTelegramDelete
+            pendingTelegramDelete = emptyList()
+            if (resultCode == RESULT_OK) {
+                val deletedLocal = selLocal.size
+                clearSelection()
+                if (pending.isNotEmpty()) {
+                    runTelegram {
+                        var deleted = 0
+                        var failed = 0
+                        for (entry in pending) {
+                            if (TelegramService.deleteEntry(this, entry)) deleted++
+                            else failed++
+                        }
+                        TelegramIndex.load(this)
+                        WebDavService.syncReplicaQuietly(this)
+                        getString(R.string.deleted_count, deleted, failed) +
+                            " · Telegram"
+                    }
+                } else {
+                    toast(getString(R.string.deleted_count, deletedLocal, 0))
+                }
+                loadGallery()
+            } else {
+                toast(getString(R.string.swipe_delete_cancelled))
+            }
+            return
+        }
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
         when (requestCode) {
@@ -209,17 +257,66 @@ class MainActivity : Activity() {
     }
 
     private fun openSwipeCloud() {
-        TelegramIndex.load(this)
-        if (TelegramIndex.entries.isEmpty()) {
-            toast(getString(R.string.tg_no_entries))
+        val storages = CloudStorages.load(this)
+        val selected = CloudStorages.selected(this, storages)
+        if (selected == null) {
+            toast(getString(R.string.no_storages))
+            openStorageSettings()
             return
         }
-        SwipeActivity.cloudEntries =
-            TelegramIndex.entries.sortedBy { it.date }
-        SwipeActivity.titleText = getString(R.string.swipe_delete)
-        startActivity(Intent(this, SwipeActivity::class.java).apply {
-            putExtra(SwipeActivity.EXTRA_CLOUD, true)
-        })
+        if (selected.isTelegram) {
+            TelegramIndex.load(this)
+            if (TelegramIndex.entries.isEmpty()) {
+                toast(getString(R.string.tg_no_entries))
+                return
+            }
+            SwipeActivity.cloudEntries =
+                TelegramIndex.entries.sortedBy { it.date }
+            SwipeActivity.titleText =
+                getString(R.string.swipe_delete) + " · Telegram"
+            startActivity(Intent(this, SwipeActivity::class.java).apply {
+                putExtra(SwipeActivity.EXTRA_CLOUD, true)
+            })
+            return
+        }
+        fun open(entries: List<WebDavEntry>) {
+            if (entries.isEmpty()) {
+                toast(getString(R.string.webdav_no_entries))
+                return
+            }
+            SwipeActivity.webdavEntries = entries.sortedBy { it.dateMillis }
+            SwipeActivity.webdavStorage = selected
+            SwipeActivity.titleText =
+                getString(R.string.swipe_delete) + " · " + selected.name
+            startActivity(Intent(this, SwipeActivity::class.java).apply {
+                putExtra(SwipeActivity.EXTRA_WEBDAV, true)
+            })
+        }
+        if (webdavLoadedFor == selected.id) {
+            open(webdavEntries)
+        } else {
+            val progress = AlertDialog.Builder(this)
+                .setMessage(R.string.webdav_loading)
+                .setCancelable(false)
+                .create()
+            progress.show()
+            Executors.newSingleThreadExecutor().execute {
+                try {
+                    val entries = WebDavService.listEntries(this, selected)
+                    runOnUiThread {
+                        progress.dismiss()
+                        webdavEntries = entries
+                        webdavLoadedFor = selected.id
+                        open(entries)
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        progress.dismiss()
+                        toast(e.message ?: e.toString())
+                    }
+                }
+            }
+        }
     }
 
     override fun onResume() {
@@ -229,8 +326,11 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (overlayHost.visibility == View.VISIBLE) closeOverlay()
-        else super.onBackPressed()
+        when {
+            isSelecting() -> clearSelection()
+            overlayHost.visibility == View.VISIBLE -> closeOverlay()
+            else -> super.onBackPressed()
+        }
     }
 
     private fun requiredPermissions(): Array<String> =
@@ -245,7 +345,14 @@ class MainActivity : Activity() {
     private fun loadGallery() {
         Executors.newSingleThreadExecutor().execute {
             val items = try { MediaRepository.load(this) } catch (e: Exception) { emptyList() }
-            runOnUiThread { allItems = items; showTab(tab) }
+            runOnUiThread {
+                allItems = items
+                showTab(tab)
+                if (!autoSyncChecked) {
+                    autoSyncChecked = true
+                    AutoSync.runIfDueAsync(this)
+                }
+            }
         }
     }
 
@@ -271,7 +378,10 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 setPadding(dp(14), dp(7), dp(14), dp(7))
                 isClickable = true
-                setOnClickListener { showTab(index) }
+                setOnClickListener {
+                    if (index != tab) clearSelection()
+                    showTab(index)
+                }
             }
             item.addView(ImageView(this).apply {
                 setImageResource(icon)
@@ -378,7 +488,11 @@ class MainActivity : Activity() {
         setPadding(dp(16), dp(20), dp(16), dp(8))
     }
 
-    private fun thumbCell(item: MediaItem, width: Int, height: Int): View {
+    private fun thumbCell(
+        item: MediaItem, width: Int, height: Int,
+        siblings: List<MediaItem> = listOf(item)
+    ): View {
+        lateinit var badge: View
         val cell = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(width, height)
             background = rounded(C.containerHighest, 14)
@@ -389,8 +503,21 @@ class MainActivity : Activity() {
                 }
             }
             isClickable = true
-            setOnClickListener { openViewer(item) }
-            setOnLongClickListener { thumbMenu(it, item); true }
+            setOnClickListener {
+                if (isSelecting()) {
+                    toggleLocalSelection(item, siblings, badge)
+                } else {
+                    openViewer(item, siblings)
+                }
+            }
+            setOnLongClickListener {
+                if (isSelecting()) {
+                    toggleLocalSelection(item, siblings, badge)
+                } else {
+                    thumbMenu(it, item, siblings)
+                }
+                true
+            }
         }
         val image = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
@@ -410,13 +537,53 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END
             ).apply { setMargins(0, 0, dp(6), dp(6)) })
         }
+        badge = selectionBadge("local:${item.id}", selKind == 0 && selLocal.contains(item.id))
+        cell.addView(badge)
         Thumbnails.load(this, item) { bitmap ->
             if (image.tag == item.id && bitmap != null) image.setImageBitmap(bitmap)
         }
         return cell
     }
 
-    private fun openViewer(item: MediaItem) {
+    private fun selectionBadge(key: String, selected: Boolean): View =
+        TextView(this).apply {
+            text = "✓"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            background = rounded(C.primaryContainer, 16)
+            tag = "selbadge:$key"
+            visibility = if (selected) View.VISIBLE else View.GONE
+            layoutParams = FrameLayout.LayoutParams(dp(30), dp(30), Gravity.TOP or Gravity.START)
+                .apply { setMargins(dp(6), dp(6), 0, 0) }
+        }
+
+    private fun openViewer(item: MediaItem, siblings: List<MediaItem>) {
+        val list = siblings.ifEmpty { listOf(item) }
+        ViewerActivity.pages = list.map { media ->
+            ViewerPage(
+                uri = media.uri.toString(),
+                name = media.name,
+                isVideo = media.isVideo,
+                size = media.sizeBytes,
+                dateSeconds = media.dateAdded,
+                mime = media.mimeType,
+                cloud = "",
+                info = listOf(
+                    if (media.bucket.isNotEmpty()) "Álbum: ${media.bucket}" else "",
+                    if (media.isVideo && media.durationMs > 0) {
+                        "Duración: ${formatDuration(media.durationMs)}"
+                    } else {
+                        ""
+                    }
+                ).filter { it.isNotEmpty() }.joinToString("\n"),
+                ref = media.id.toString()
+            )
+        }
+        ViewerActivity.startIndex =
+            list.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+        ViewerActivity.pageLoader = null
         startActivity(Intent(this, ViewerActivity::class.java).apply {
             putExtra(ViewerActivity.EXTRA_URI, item.uri.toString())
             putExtra(ViewerActivity.EXTRA_NAME, item.name)
@@ -427,21 +594,40 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun thumbMenu(anchor: View, item: MediaItem) {
+    private fun thumbMenu(
+        anchor: View, item: MediaItem, siblings: List<MediaItem>
+    ) {
         val pinned = pinnedIds().contains(item.id)
         PopupMenu(this, anchor).apply {
-            menu.add(0, 1, 0, if (pinned) R.string.unpin else R.string.pin)
-            menu.add(0, 2, 1, R.string.add_to_album)
-            menu.add(0, 3, 2, R.string.share)
-            menu.add(0, 5, 3, R.string.upload_cloud)
-            menu.add(0, 4, 4, R.string.upload_telegram)
+            menu.add(0, 10, 0, R.string.select)
+            menu.add(0, 1, 1, if (pinned) R.string.unpin else R.string.pin)
+            menu.add(0, 2, 2, R.string.add_to_album)
+            menu.add(0, 3, 3, R.string.share)
+            menu.add(0, 6, 4, R.string.encrypt)
+            menu.add(0, 5, 5, R.string.upload_cloud)
+            menu.add(0, 4, 6, R.string.upload_telegram)
+            menu.add(0, 7, 7, R.string.delete_device)
+            menu.add(0, 8, 8, R.string.delete_also_telegram)
             setOnMenuItemClickListener { mi ->
                 when (mi.itemId) {
+                    10 -> startLocalSelection(item, siblings)
                     1 -> { togglePin(item.id); showTab(tab) }
                     2 -> addToAlbumDialog(item)
                     3 -> share(item)
+                    6 -> {
+                        startLocalSelection(item, siblings)
+                        encryptSelected()
+                    }
                     5 -> uploadToSelectedCloud(listOf(item), onlyNew = false)
                     4 -> uploadToTelegram(listOf(item), onlyNew = false)
+                    7 -> {
+                        startLocalSelection(item, siblings)
+                        confirmDeleteLocal(alsoTelegram = false)
+                    }
+                    8 -> {
+                        startLocalSelection(item, siblings)
+                        confirmDeleteLocal(alsoTelegram = true)
+                    }
                 }
                 true
             }
@@ -461,6 +647,518 @@ class MainActivity : Activity() {
     private fun toastPhase(phase: Int) {
         Toast.makeText(this, getString(R.string.phase_pending, phase), Toast.LENGTH_LONG).show()
     }
+
+    // ---------- Multiselección (Local, Nube, Inicio, álbumes) ----------
+
+    private fun isSelecting(): Boolean =
+        (selKind == 0 && selLocal.isNotEmpty()) ||
+            (selKind > 0 && selCloud.isNotEmpty())
+
+    private fun selectedCount(): Int =
+        if (selKind == 0) selLocal.size else selCloud.size
+
+    private fun clearSelectionVisuals(root: View) {
+        if (root.tag is String && (root.tag as String).startsWith("selbadge:")) {
+            root.visibility = View.GONE
+        }
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) clearSelectionVisuals(root.getChildAt(i))
+        }
+    }
+
+    private fun refreshSelectionVisuals(root: View) {
+        val tag = root.tag as? String
+        if (tag != null && tag.startsWith("selbadge:")) {
+            val key = tag.removePrefix("selbadge:")
+            val selected = when {
+                key.startsWith("local:") ->
+                    selKind == 0 && selLocal.contains(key.removePrefix("local:").toLongOrNull())
+                else -> selKind > 0 && selCloud.containsKey(key)
+            }
+            root.visibility = if (selected) View.VISIBLE else View.GONE
+        }
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) refreshSelectionVisuals(root.getChildAt(i))
+        }
+    }
+
+    private fun clearSelection() {
+        selKind = -1
+        selStorage = null
+        selLocal.clear()
+        selCloud.clear()
+        if (::selectionHost.isInitialized) {
+            selectionHost.visibility = View.GONE
+            selectionHost.removeAllViews()
+        }
+        if (::navBarView.isInitialized) navBarView.visibility = View.VISIBLE
+        window?.decorView?.let { clearSelectionVisuals(it) }
+    }
+
+    private fun startLocalSelection(item: MediaItem, siblings: List<MediaItem>) {
+        if (selKind != 0) {
+            clearSelection()
+            selKind = 0
+        }
+        selScopeLocal = siblings
+        selLocal.add(item.id)
+        showSelectionBar()
+        window?.decorView?.let { refreshSelectionVisuals(it) }
+    }
+
+    private fun toggleLocalSelection(
+        item: MediaItem, siblings: List<MediaItem>, badge: View
+    ) {
+        if (selKind != 0) {
+            clearSelection()
+            selKind = 0
+        }
+        selScopeLocal = siblings
+        if (selLocal.contains(item.id)) selLocal.remove(item.id) else selLocal.add(item.id)
+        badge.visibility = if (selLocal.contains(item.id)) View.VISIBLE else View.GONE
+        if (selLocal.isEmpty()) clearSelection() else showSelectionBar()
+    }
+
+    private fun cloudKey(item: CloudItem): String =
+        item.telegram?.key ?: ("webdav:" + (item.webdav?.path ?: ""))
+
+    private fun startCloudSelection(
+        storage: CloudStorage, item: CloudItem, siblings: List<CloudItem>
+    ) {
+        val kind = if (storage.isTelegram) 1 else 2
+        if (selKind != kind || selStorage?.id != storage.id) {
+            clearSelection()
+            selKind = kind
+            selStorage = storage
+        }
+        selScopeCloud = siblings
+        selCloud[cloudKey(item)] = item
+        showSelectionBar()
+        window?.decorView?.let { refreshSelectionVisuals(it) }
+    }
+
+    private fun toggleCloudSelection(
+        storage: CloudStorage, item: CloudItem, siblings: List<CloudItem>, badge: View
+    ) {
+        val kind = if (storage.isTelegram) 1 else 2
+        if (selKind != kind || selStorage?.id != storage.id) {
+            clearSelection()
+            selKind = kind
+            selStorage = storage
+        }
+        selScopeCloud = siblings
+        val key = cloudKey(item)
+        if (selCloud.containsKey(key)) selCloud.remove(key) else selCloud[key] = item
+        badge.visibility = if (selCloud.containsKey(key)) View.VISIBLE else View.GONE
+        if (selCloud.isEmpty()) clearSelection() else showSelectionBar()
+    }
+
+    private fun selectedLocalItems(): List<MediaItem> =
+        allItems.filter { selLocal.contains(it.id) }
+
+    private fun selectionAction(label: String, onClick: () -> Unit): View =
+        TextView(this).apply {
+            text = label
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(C.onPrimaryContainer)
+            background = rounded(C.primaryContainer, 18)
+            setPadding(dp(14), dp(9), dp(14), dp(9))
+            isClickable = true
+            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = dp(8) }
+        }
+
+    // Hoja inferior de acciones como en pho: aparece al seleccionar y
+    // desaparece al cerrar o al terminar la acción; nunca queda fija.
+    private fun showSelectionBar() {
+        if (!isSelecting()) {
+            selectionHost.visibility = View.GONE
+            navBarView.visibility = View.VISIBLE
+            return
+        }
+        navBarView.visibility = View.GONE
+        selectionHost.removeAllViews()
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(C.containerHigh, 24)
+            elevation = dp(10).toFloat()
+            setPadding(dp(14), dp(8), dp(14), dp(12))
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(text(
+            getString(R.string.selected_count, selectedCount()), 16f, bold = true
+        ), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(text(getString(R.string.select_all), 14f, C.primary).apply {
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            isClickable = true
+            setOnClickListener { selectAllInScope() }
+        })
+        header.addView(text("✕", 18f).apply {
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            isClickable = true
+            setOnClickListener { clearSelection() }
+        })
+        bar.addView(header)
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        actions.addView(selectionAction(getString(R.string.share)) { shareSelected() })
+        actions.addView(selectionAction(getString(R.string.encrypt)) { encryptSelected() })
+        when (selKind) {
+            0 -> {
+                actions.addView(selectionAction(getString(R.string.delete)) {
+                    confirmDeleteLocal(alsoTelegram = false)
+                })
+                actions.addView(selectionAction(getString(R.string.delete_also_telegram)) {
+                    confirmDeleteLocal(alsoTelegram = true)
+                })
+                actions.addView(selectionAction(getString(R.string.upload)) {
+                    val items = selectedLocalItems()
+                    clearSelection()
+                    uploadToSelectedCloud(items, onlyNew = false)
+                })
+                actions.addView(selectionAction(getString(R.string.upload_telegram)) {
+                    val items = selectedLocalItems()
+                    clearSelection()
+                    uploadToTelegram(items, onlyNew = false)
+                })
+            }
+            1 -> {
+                actions.addView(selectionAction(getString(R.string.delete_from_telegram)) {
+                    confirmDeleteCloud()
+                })
+            }
+            2 -> {
+                actions.addView(selectionAction(getString(R.string.delete_from_webdav)) {
+                    confirmDeleteCloud()
+                })
+                actions.addView(selectionAction(getString(R.string.delete_also_telegram)) {
+                    confirmDeleteCloud(alsoTelegram = true)
+                })
+            }
+        }
+        bar.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(actions)
+        })
+        selectionHost.addView(bar, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
+        ).apply { setMargins(dp(10), 0, dp(10), dp(10) + bottomInset) })
+        selectionHost.visibility = View.VISIBLE
+    }
+
+    private fun selectAllInScope() {
+        if (selKind == 0) {
+            selScopeLocal.forEach { selLocal.add(it.id) }
+        } else {
+            selScopeCloud.forEach { selCloud[cloudKey(it)] = it }
+        }
+        showSelectionBar()
+        window?.decorView?.let { refreshSelectionVisuals(it) }
+    }
+
+    private fun shareUris(uris: List<Uri>, mime: String) {
+        if (uris.isEmpty()) return
+        val intent = if (uris.size == 1) {
+            Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uris.first())
+            }
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = mime
+                putParcelableArrayListExtra(
+                    Intent.EXTRA_STREAM, ArrayList(uris)
+                )
+            }
+        }
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(Intent.createChooser(intent, getString(R.string.share)))
+    }
+
+    // Descarga los seleccionados de nube a caché (descifrados).
+    private fun downloadSelectedCloud(
+        onProgress: (Int, Int) -> Unit
+    ): List<File> {
+        val storage = selStorage ?: return emptyList()
+        val items = selCloud.values.toList()
+        val files = ArrayList<File>()
+        items.forEachIndexed { index, item ->
+            onProgress(index, items.size)
+            val file = when {
+                item.telegram != null ->
+                    TelegramService.downloadEntry(this, item.telegram) { _, _ -> }
+                item.webdav != null ->
+                    WebDavService.downloadEntry(this, storage, item.webdav)
+                else -> null
+            }
+            if (file != null) files.add(file)
+        }
+        onProgress(items.size, items.size)
+        return files
+    }
+
+    private fun runSelectionWork(
+        title: String,
+        work: (onProgress: (Int, Int) -> Unit) -> List<File>,
+        after: (List<File>) -> Unit
+    ) {
+        val progress = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(getString(R.string.preparing, 0, selectedCount()))
+            .setCancelable(false)
+            .create()
+        progress.show()
+        Executors.newSingleThreadExecutor().execute {
+            try {
+                val files = work { done, total ->
+                    runOnUiThread {
+                        progress.setMessage(getString(R.string.preparing, done, total))
+                    }
+                }
+                runOnUiThread {
+                    progress.dismiss()
+                    after(files)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    progress.dismiss()
+                    toast(e.message ?: e.toString())
+                }
+            }
+        }
+    }
+
+    private fun shareSelected() {
+        if (selKind == 0) {
+            val items = selectedLocalItems()
+            shareUris(items.map { it.uri }, if (items.size == 1) items[0].mimeType else "*/*")
+            return
+        }
+        runSelectionWork(getString(R.string.share), { onProgress ->
+            downloadSelectedCloud(onProgress)
+        }) { files ->
+            shareUris(files.map { ShareProvider.uriFor(it) }, "*/*")
+        }
+    }
+
+    // Cifrar: WDF1 con la contraseña de ajustes y compartir los .aes.
+    private fun encryptSelected() {
+        val password = TelegramSettings.encryptionPassword(this)
+        if (password.isEmpty()) {
+            toast(getString(R.string.encrypt_no_password))
+            openTelegram()
+            return
+        }
+        val localItems = if (selKind == 0) selectedLocalItems() else emptyList()
+        runSelectionWork(getString(R.string.encrypt), { onProgress ->
+            val dir = File(cacheDir, "selection_encrypted").apply { mkdirs() }
+            val sources: List<Pair<String, () -> java.io.InputStream?>> =
+                if (selKind == 0) {
+                    localItems.map { item ->
+                        item.name to { contentResolver.openInputStream(item.uri) }
+                    }
+                } else {
+                    downloadSelectedCloud(onProgress).map { file ->
+                        file.name to { file.inputStream() }
+                    }
+                }
+            val out = ArrayList<File>()
+            sources.forEachIndexed { index, (name, open) ->
+                onProgress(index, sources.size)
+                val safe = name.replace('/', '_').ifEmpty { "archivo" }
+                val target = File(dir, "$safe.aes")
+                val input = open() ?: throw Exception("No se pudo leer $name")
+                input.use { stream ->
+                    target.outputStream().use { output ->
+                        WdfCrypto.encryptStream(stream, output, password)
+                    }
+                }
+                out.add(target)
+            }
+            onProgress(sources.size, sources.size)
+            out
+        }) { files ->
+            shareUris(files.map { ShareProvider.uriFor(it) }, "application/octet-stream")
+        }
+    }
+
+    private fun matchingTelegramEntries(
+        namesSizes: List<Pair<String, Long>>
+    ): List<TelegramEntry> {
+        TelegramIndex.load(this)
+        return TelegramIndex.entries.filter { entry ->
+            namesSizes.any { (name, size) -> entry.name == name && entry.size == size }
+        }
+    }
+
+    private fun confirmDeleteLocal(alsoTelegram: Boolean) {
+        val items = selectedLocalItems()
+        if (items.isEmpty()) return
+        val telegramMatches = if (alsoTelegram) {
+            matchingTelegramEntries(items.map { it.name to it.sizeBytes })
+        } else {
+            emptyList()
+        }
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.delete_selected_title, items.size))
+            .setMessage(
+                if (alsoTelegram) {
+                    getString(R.string.delete_local_telegram_body, telegramMatches.size)
+                } else {
+                    getString(R.string.delete_local_body)
+                }
+            )
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.delete) { _, _ ->
+                deleteLocal(items, telegramMatches)
+            }
+            .show()
+    }
+
+    private fun deleteLocal(
+        items: List<MediaItem>, telegramMatches: List<TelegramEntry>
+    ) {
+        val uris = items.map { it.uri }
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                pendingTelegramDelete = telegramMatches
+                val pending = MediaStore.createDeleteRequest(contentResolver, uris)
+                startIntentSenderForResult(pending.intentSender, 78, null, 0, 0, 0)
+            } catch (e: Exception) {
+                pendingTelegramDelete = emptyList()
+                toast(e.message ?: e.toString())
+            }
+        } else {
+            var deleted = 0
+            for (uri in uris) {
+                try {
+                    deleted += contentResolver.delete(uri, null, null)
+                } catch (e: Exception) {
+                }
+            }
+            clearSelection()
+            if (telegramMatches.isNotEmpty()) {
+                runTelegram {
+                    var tgDeleted = 0
+                    var failed = 0
+                    for (entry in telegramMatches) {
+                        if (TelegramService.deleteEntry(this, entry)) tgDeleted++
+                        else failed++
+                    }
+                    TelegramIndex.load(this)
+                    WebDavService.syncReplicaQuietly(this)
+                    getString(R.string.deleted_count, tgDeleted, failed) + " · Telegram"
+                }
+            }
+            toast(getString(R.string.deleted_count, deleted, items.size - deleted))
+            loadGallery()
+        }
+    }
+
+    private fun confirmDeleteCloud(alsoTelegram: Boolean = false) {
+        val storage = selStorage ?: return
+        val items = selCloud.values.toList()
+        if (items.isEmpty()) return
+        val telegramMatches = if (alsoTelegram) {
+            matchingTelegramEntries(items.map { item ->
+                val name = item.webdav?.name ?: item.telegram?.name ?: ""
+                val size = item.webdav?.size ?: item.telegram?.size ?: 0L
+                name to size
+            })
+        } else {
+            emptyList()
+        }
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.delete_selected_title, items.size))
+            .setMessage(
+                when {
+                    storage.isTelegram -> getString(R.string.delete_telegram_body)
+                    alsoTelegram -> getString(R.string.delete_webdav_body) + "\n" +
+                        getString(
+                            R.string.delete_local_telegram_body, telegramMatches.size
+                        )
+                    else -> getString(R.string.delete_webdav_body)
+                }
+            )
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.delete) { _, _ ->
+                deleteCloud(storage, items, telegramMatches)
+            }
+            .show()
+    }
+
+    private fun deleteCloud(
+        storage: CloudStorage,
+        items: List<CloudItem>,
+        telegramMatches: List<TelegramEntry>
+    ) {
+        val progress = AlertDialog.Builder(this)
+            .setMessage(R.string.swipe_deleting)
+            .setCancelable(false)
+            .create()
+        progress.show()
+        Executors.newSingleThreadExecutor().execute {
+            var deleted = 0
+            var failed = 0
+            for (item in items) {
+                val ok = try {
+                    when {
+                        item.telegram != null ->
+                            TelegramService.deleteEntry(this, item.telegram)
+                        item.webdav != null ->
+                            WebDavService.deleteEntry(this, storage, item.webdav)
+                        else -> false
+                    }
+                } catch (e: Exception) {
+                    false
+                }
+                if (ok) deleted++ else failed++
+            }
+            var tgDeleted = 0
+            var tgFailed = 0
+            for (entry in telegramMatches) {
+                if (try {
+                        TelegramService.deleteEntry(this, entry)
+                    } catch (e: Exception) {
+                        false
+                    }
+                ) tgDeleted++ else tgFailed++
+            }
+            TelegramIndex.load(this)
+            if (storage.isTelegram || telegramMatches.isNotEmpty()) {
+                WebDavService.syncReplicaQuietly(this)
+            }
+            if (!storage.isTelegram) {
+                webdavEntries = WebDavService.cachedEntries
+            }
+            runOnUiThread {
+                progress.dismiss()
+                clearSelection()
+                toast(
+                    getString(R.string.deleted_count, deleted, failed) +
+                        if (telegramMatches.isNotEmpty()) {
+                            " · Telegram: " +
+                                getString(R.string.deleted_count, tgDeleted, tgFailed)
+                        } else {
+                            ""
+                        }
+                )
+                if (overlayHost.visibility == View.VISIBLE) closeOverlay()
+                showTab(2)
+            }
+        }
+    }
+
 
     // ---------- Datos locales: ancladas y álbumes ----------
 
@@ -608,7 +1306,7 @@ class MainActivity : Activity() {
         }
         items.forEachIndexed { i, item ->
             if (i > 0) row.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
-            row.addView(thumbCell(item, dp(sizeDp), dp(sizeDp)))
+            row.addView(thumbCell(item, dp(sizeDp), dp(sizeDp), items))
         }
         return HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -715,7 +1413,7 @@ class MainActivity : Activity() {
             }
         }
         if (items.isNotEmpty()) {
-            card.addView(thumbCell(items.first(), dp(110), dp(110)))
+            card.addView(thumbCell(items.first(), dp(110), dp(110), items))
         } else {
             card.addView(FrameLayout(this).apply {
                 background = rounded(C.containerHighest, 14)
@@ -746,7 +1444,7 @@ class MainActivity : Activity() {
             override fun getItemId(position: Int) = items[position].id
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val width = (parent.width - dp(16) - dp(4) * (cols - 1)) / cols
-                val cell = thumbCell(items[position], width, width)
+                val cell = thumbCell(items[position], width, width, items)
                 cell.layoutParams = android.widget.AbsListView.LayoutParams(width, width)
                 return cell
             }
@@ -773,7 +1471,7 @@ class MainActivity : Activity() {
             val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             items.forEachIndexed { i, item ->
                 if (i % 3 == c) {
-                    col.addView(thumbCell(item, width, dp(pattern[i % pattern.size])))
+                    col.addView(thumbCell(item, width, dp(pattern[i % pattern.size]), items))
                     col.addView(View(this), LinearLayout.LayoutParams(1, dp(6)))
                 }
             }
@@ -790,7 +1488,7 @@ class MainActivity : Activity() {
             items,
             dateMillis = { it.dateAdded * 1000 },
             dayCell = { dayItems, width, height ->
-                thumbCell(dayItems.first(), width, height)
+                thumbCell(dayItems.first(), width, height, dayItems)
             },
             onDay = { title, dayItems -> openDayPhotos(title, dayItems) }
         )
@@ -806,7 +1504,7 @@ class MainActivity : Activity() {
                 }
                 chunk.forEachIndexed { i, item ->
                     if (i > 0) row.addView(View(this), LinearLayout.LayoutParams(dp(4), 1))
-                    row.addView(thumbCell(item, width, width))
+                    row.addView(thumbCell(item, width, width, items))
                 }
                 column.addView(row)
             }
@@ -1156,7 +1854,7 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(4), dp(12), dp(4))
         }
         row2.addView(tonalButton(R.drawable.ic_cloud_sync, R.string.background_sync) {
-            openStorageSettings()
+            openAutoSyncSettings()
         }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { rightMargin = dp(8) })
         row2.addView(tonalButton(R.drawable.ic_settings, R.string.settings) {
             openSettings()
@@ -1180,7 +1878,11 @@ class MainActivity : Activity() {
             })
         } else {
             root.addView(text(
-                getString(R.string.sync_destination, selected.name),
+                getString(R.string.sync_destination, selected.name) + "\n" +
+                    getString(R.string.auto_sync) + ": " + autoSyncStatusText() +
+                    "\n" + getString(
+                        R.string.auto_sync_last, AutoSync.lastText(this)
+                    ),
                 14f, C.onVariant
             ).apply { setPadding(dp(16), 0, dp(16), dp(8)) })
             if (unsynced.isEmpty()) {
@@ -1361,8 +2063,8 @@ class MainActivity : Activity() {
             ) { openTelegram() })
             column.addView(listRow(
                 R.drawable.ic_cloud_sync, getString(R.string.background_sync),
-                getString(R.string.background_sync_desc)
-            ) { openStorageSettings() })
+                autoSyncStatusText()
+            ) { openAutoSyncSettings() })
             column.addView(listRow(
                 R.drawable.ic_tv, getString(R.string.view_mode),
                 getString(R.string.view_mode_mobile)
@@ -1496,6 +2198,10 @@ class MainActivity : Activity() {
                 }
             ) { openTelegram() })
             column.addView(listRow(
+                R.drawable.ic_cloud_sync, getString(R.string.auto_sync),
+                autoSyncStatusText()
+            ) { openAutoSyncSettings() })
+            column.addView(listRow(
                 R.drawable.ic_refresh, getString(R.string.replica_sync),
                 getString(R.string.replica_desc)
             ) {
@@ -1504,6 +2210,97 @@ class MainActivity : Activity() {
                     TelegramIndex.load(this)
                     runOnUiThread { if (tab == 2) showTab(2) }
                     message
+                }
+            })
+        }
+    }
+
+
+    private fun autoSyncStatusText(): String =
+        if (AutoSync.enabled(this)) {
+            getString(R.string.auto_sync_on, AutoSync.intervalHours(this))
+        } else {
+            getString(R.string.auto_sync_off)
+        }
+
+    private fun openAutoSyncSettings() {
+        openOverlay(getString(R.string.auto_sync)) { column ->
+            column.addView(text(
+                getString(R.string.auto_sync_desc), 14f, C.onVariant
+            ).apply { setPadding(dp(20), dp(8), dp(20), dp(8)) })
+            var enabled = AutoSync.enabled(this)
+            var wifi = AutoSync.wifiOnly(this)
+            var charging = AutoSync.chargingOnly(this)
+            var hours = AutoSync.intervalHours(this)
+            fun save() {
+                AutoSync.save(this, enabled, wifi, charging, hours)
+                toast(autoSyncStatusText())
+            }
+            fun switchRow(label: Int, checked: Boolean, onChange: (Boolean) -> Unit) {
+                column.addView(Switch(this).apply {
+                    text = getString(label)
+                    setTextColor(C.onSurface)
+                    textSize = 16f
+                    isChecked = checked
+                    setPadding(dp(20), dp(14), dp(20), dp(14))
+                    setOnCheckedChangeListener { _, value -> onChange(value) }
+                })
+            }
+            switchRow(R.string.auto_sync, enabled) { value ->
+                enabled = value
+                save()
+            }
+            switchRow(R.string.auto_sync_wifi, wifi) { value ->
+                wifi = value
+                save()
+            }
+            switchRow(R.string.auto_sync_charging, charging) { value ->
+                charging = value
+                save()
+            }
+            column.addView(text(
+                getString(R.string.auto_sync_interval), 16f, bold = true
+            ).apply { setPadding(dp(20), dp(16), dp(20), dp(4)) })
+            val options = listOf(1, 3, 6, 12, 24, 72, 168)
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(16), dp(4), dp(16), dp(4))
+            }
+            options.forEach { option ->
+                row.addView(text(
+                    getString(R.string.hours, option), 14f,
+                    if (option == hours) C.onPrimaryContainer else C.onVariant,
+                    bold = option == hours
+                ).apply {
+                    background = rounded(
+                        if (option == hours) C.primaryContainer else C.container, 18
+                    )
+                    setPadding(dp(12), dp(7), dp(12), dp(7))
+                    isClickable = true
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { rightMargin = dp(8) }
+                    setOnClickListener {
+                        hours = option
+                        save()
+                        openAutoSyncSettings()
+                    }
+                })
+            }
+            column.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            })
+            column.addView(text(
+                getString(R.string.auto_sync_last, AutoSync.lastText(this)),
+                14f, C.onVariant
+            ).apply { setPadding(dp(20), dp(16), dp(20), dp(8)) })
+            column.addView(tgButton(getString(R.string.sync)) {
+                runTelegram {
+                    val result = AutoSync.run(this)
+                    runOnUiThread { openAutoSyncSettings() }
+                    result
                 }
             })
         }
@@ -1638,7 +2435,7 @@ class MainActivity : Activity() {
                         showTab(1)
                     }
                 }
-                row.addView(thumbCell(items.first(), dp(56), dp(56)))
+                row.addView(thumbCell(items.first(), dp(56), dp(56), items))
                 val texts = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(16), 0, 0, 0)
@@ -1685,7 +2482,7 @@ class MainActivity : Activity() {
                     }
                     chunk.forEachIndexed { i, item ->
                         if (i > 0) row.addView(View(this), LinearLayout.LayoutParams(dp(4), 1))
-                        row.addView(thumbCell(item, width, width))
+                        row.addView(thumbCell(item, width, width, items))
                     }
                     column.addView(row)
                 }
@@ -2234,6 +3031,7 @@ class MainActivity : Activity() {
                 setPadding(dp(14), dp(7), dp(14), dp(7))
                 isClickable = true
                 setOnClickListener {
+                    clearSelection()
                     CloudStorages.select(this@MainActivity, storage.id)
                     webdavLoadedFor = ""
                     showTab(2)
@@ -2336,7 +3134,7 @@ class MainActivity : Activity() {
                     items,
                     dateMillis = { it.dateMillis },
                     dayCell = { dayItems, width, height ->
-                        cloudItemCell(selected, dayItems.first(), width, height)
+                        cloudItemCell(selected, dayItems.first(), width, height, dayItems)
                     },
                     onDay = { title, dayItems ->
                         openCloudDay(selected, title, dayItems)
@@ -2366,7 +3164,7 @@ class MainActivity : Activity() {
                 }
                 chunk.forEachIndexed { i, item ->
                     if (i > 0) row.addView(View(this), LinearLayout.LayoutParams(dp(4), 1))
-                    row.addView(cloudItemCell(storage, item, width, width))
+                    row.addView(cloudItemCell(storage, item, width, width, items))
                 }
                 column.addView(row)
             }
@@ -2383,7 +3181,7 @@ class MainActivity : Activity() {
                 position: Int, convertView: View?, parent: ViewGroup
             ): View {
                 val width = (parent.width - dp(16) - dp(4) * (cols - 1)) / cols
-                val cell = cloudItemCell(storage, items[position], width, width)
+                val cell = cloudItemCell(storage, items[position], width, width, items)
                 cell.layoutParams =
                     android.widget.AbsListView.LayoutParams(width, width)
                 return cell
@@ -2414,7 +3212,7 @@ class MainActivity : Activity() {
             items.forEachIndexed { i, item ->
                 if (i % 3 == c) {
                     col.addView(
-                        cloudItemCell(storage, item, width, dp(pattern[i % pattern.size]))
+                        cloudItemCell(storage, item, width, dp(pattern[i % pattern.size]), items)
                     )
                     col.addView(View(this), LinearLayout.LayoutParams(1, dp(6)))
                 }
@@ -2427,15 +3225,17 @@ class MainActivity : Activity() {
     }
 
     private fun cloudItemCell(
-        storage: CloudStorage, item: CloudItem, width: Int, height: Int
+        storage: CloudStorage, item: CloudItem, width: Int, height: Int,
+        siblings: List<CloudItem> = listOf(item)
     ): View {
         val telegram = item.telegram
         if (telegram != null) {
-            val cell = cloudCell(telegram, width)
+            val cell = cloudCell(storage, item, telegram, width, siblings)
             cell.layoutParams = LinearLayout.LayoutParams(width, height)
             return cell
         }
         val entry = item.webdav ?: return View(this)
+        lateinit var badge: View
         val cell = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(width, height)
             background = rounded(C.containerHighest, 14)
@@ -2446,30 +3246,18 @@ class MainActivity : Activity() {
                 }
             }
             isClickable = true
-            setOnClickListener { openWebDavEntry(storage, entry) }
+            setOnClickListener {
+                if (isSelecting()) {
+                    toggleCloudSelection(storage, item, siblings, badge)
+                } else {
+                    openWebDavEntry(storage, entry, item, siblings)
+                }
+            }
             setOnLongClickListener {
-                PopupMenu(this@MainActivity, this).apply {
-                    menu.add(0, 1, 0, R.string.delete)
-                    setOnMenuItemClickListener {
-                        AlertDialog.Builder(this@MainActivity)
-                            .setTitle(R.string.delete)
-                            .setMessage(entry.name)
-                            .setNegativeButton(android.R.string.cancel, null)
-                            .setPositiveButton(R.string.delete) { _, _ ->
-                                runTelegram {
-                                    val ok = WebDavService.deleteEntry(
-                                        this@MainActivity, storage, entry
-                                    )
-                                    webdavEntries = WebDavService.cachedEntries
-                                    runOnUiThread { if (tab == 2) showTab(2) }
-                                    if (ok) getString(R.string.webdav_deleted)
-                                    else getString(R.string.webdav_delete_failed)
-                                }
-                            }
-                            .show()
-                        true
-                    }
-                    show()
+                if (isSelecting()) {
+                    toggleCloudSelection(storage, item, siblings, badge)
+                } else {
+                    cloudMenu(this, storage, item, siblings)
                 }
                 true
             }
@@ -2533,7 +3321,121 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END
             ).apply { setMargins(0, dp(5), dp(5), 0) })
         }
+        badge = selectionBadge(
+            cloudKey(item), selKind == 2 && selCloud.containsKey(cloudKey(item))
+        )
+        cell.addView(badge)
         return cell
+    }
+
+    private fun cloudMenu(
+        anchor: View, storage: CloudStorage, item: CloudItem,
+        siblings: List<CloudItem>
+    ) {
+        PopupMenu(this, anchor).apply {
+            menu.add(0, 1, 0, R.string.select)
+            menu.add(0, 2, 1, R.string.share)
+            menu.add(0, 3, 2, R.string.encrypt)
+            menu.add(
+                0, 4, 3,
+                if (storage.isTelegram) R.string.delete_from_telegram
+                else R.string.delete_from_webdav
+            )
+            if (!storage.isTelegram) {
+                menu.add(0, 5, 4, R.string.delete_also_telegram)
+            }
+            setOnMenuItemClickListener { mi ->
+                when (mi.itemId) {
+                    1 -> startCloudSelection(storage, item, siblings)
+                    2 -> {
+                        startCloudSelection(storage, item, siblings)
+                        shareSelected()
+                    }
+                    3 -> {
+                        startCloudSelection(storage, item, siblings)
+                        encryptSelected()
+                    }
+                    4 -> {
+                        startCloudSelection(storage, item, siblings)
+                        confirmDeleteCloud()
+                    }
+                    5 -> {
+                        startCloudSelection(storage, item, siblings)
+                        confirmDeleteCloud(alsoTelegram = true)
+                    }
+                }
+                true
+            }
+            show()
+        }
+    }
+
+    // Páginas del visor deslizable para Nube: la tocada ya descargada,
+    // las demás se descargan/descifran al llegar a ellas.
+    private fun setupCloudViewer(
+        storage: CloudStorage, siblings: List<CloudItem>,
+        current: CloudItem, currentUri: String
+    ) {
+        val list = siblings.ifEmpty { listOf(current) }
+        ViewerActivity.pages = list.map { item ->
+            val tg = item.telegram
+            val wd = item.webdav
+            ViewerPage(
+                uri = if (cloudKey(item) == cloudKey(current)) currentUri else null,
+                name = tg?.name ?: wd?.name ?: "",
+                isVideo = tg?.isVideo ?: wd?.isVideo ?: false,
+                size = tg?.size ?: wd?.size ?: 0L,
+                dateSeconds = item.dateMillis / 1000,
+                mime = tg?.mimeType ?: wd?.mimeType
+                    ?: if (tg?.isVideo == true || wd?.isVideo == true) {
+                        "video/*"
+                    } else {
+                        "image/*"
+                    },
+                cloud = storage.name,
+                info = listOf(
+                    if (tg?.encrypted == true || wd?.encrypted == true) {
+                        "Cifrado WDF1"
+                    } else {
+                        "Sin cifrar"
+                    },
+                    if (wd != null) "Ruta: ${wd.path}" else "",
+                    if (tg?.chatTitle != null) "Chat: ${tg.chatTitle}" else "",
+                    if (tg?.originalMessageId != null) {
+                        "Mensaje: ${tg.originalMessageId}"
+                    } else {
+                        ""
+                    }
+                ).filter { it.isNotEmpty() }.joinToString("\n"),
+                ref = cloudKey(item)
+            )
+        }
+        ViewerActivity.startIndex =
+            list.indexOfFirst { cloudKey(it) == cloudKey(current) }.coerceAtLeast(0)
+        val byRef = list.associateBy { cloudKey(it) }
+        ViewerActivity.pageLoader = { page, callback ->
+            val item = byRef[page.ref]
+            if (item == null) {
+                callback(null, getString(R.string.error_open))
+            } else {
+                Executors.newSingleThreadExecutor().execute {
+                    try {
+                        val file = when {
+                            item.telegram != null -> TelegramService.downloadEntry(
+                                this, item.telegram
+                            ) { _, _ -> }
+                            item.webdav != null -> WebDavService.downloadEntry(
+                                this, storage, item.webdav
+                            )
+                            else -> throw Exception(getString(R.string.error_open))
+                        }
+                        callback(Uri.fromFile(file).toString(), null)
+                    } catch (e: Exception) {
+                        callback(null, e.message ?: e.toString())
+                    }
+                }
+            }
+        }
     }
 
     private fun loadPreviewBitmap(image: ImageView, file: java.io.File, tag: String) {
@@ -2550,7 +3452,10 @@ class MainActivity : Activity() {
     }
 
     // Tocar en Nube: descarga, descifra y abre a pantalla completa.
-    private fun openWebDavEntry(storage: CloudStorage, entry: WebDavEntry) {
+    private fun openWebDavEntry(
+        storage: CloudStorage, entry: WebDavEntry,
+        item: CloudItem, siblings: List<CloudItem>
+    ) {
         val progress = AlertDialog.Builder(this)
             .setTitle(entry.name)
             .setMessage(getString(R.string.webdav_downloading))
@@ -2570,6 +3475,9 @@ class MainActivity : Activity() {
                 }
                 runOnUiThread {
                     progress.dismiss()
+                    setupCloudViewer(
+                        storage, siblings, item, Uri.fromFile(file).toString()
+                    )
                     startActivity(Intent(this, ViewerActivity::class.java).apply {
                         putExtra(
                             ViewerActivity.EXTRA_URI,
@@ -2658,7 +3566,11 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun cloudCell(entry: TelegramEntry, width: Int): View {
+    private fun cloudCell(
+        storage: CloudStorage, item: CloudItem, entry: TelegramEntry,
+        width: Int, siblings: List<CloudItem>
+    ): View {
+        lateinit var badge: View
         val cell = FrameLayout(this).apply {
             background = rounded(C.containerHighest, 14)
             clipToOutline = true
@@ -2668,7 +3580,21 @@ class MainActivity : Activity() {
                 }
             }
             isClickable = true
-            setOnClickListener { openCloudEntry(entry) }
+            setOnClickListener {
+                if (isSelecting()) {
+                    toggleCloudSelection(storage, item, siblings, badge)
+                } else {
+                    openCloudEntry(storage, entry, item, siblings)
+                }
+            }
+            setOnLongClickListener {
+                if (isSelecting()) {
+                    toggleCloudSelection(storage, item, siblings, badge)
+                } else {
+                    cloudMenu(this, storage, item, siblings)
+                }
+                true
+            }
         }
         val image = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
@@ -2711,10 +3637,17 @@ class MainActivity : Activity() {
             }, FrameLayout.LayoutParams(dp(16), dp(16), Gravity.BOTTOM or Gravity.START)
                 .apply { setMargins(dp(6), 0, 0, dp(6)) })
         }
+        badge = selectionBadge(
+            cloudKey(item), selKind == 1 && selCloud.containsKey(cloudKey(item))
+        )
+        cell.addView(badge)
         return cell
     }
 
-    private fun openCloudEntry(entry: TelegramEntry) {
+    private fun openCloudEntry(
+        storage: CloudStorage, entry: TelegramEntry,
+        item: CloudItem, siblings: List<CloudItem>
+    ) {
         val progress = AlertDialog.Builder(this)
             .setTitle(entry.name)
             .setMessage(getString(R.string.tg_downloading))
@@ -2734,6 +3667,9 @@ class MainActivity : Activity() {
                 }
                 runOnUiThread {
                     progress.dismiss()
+                    setupCloudViewer(
+                        storage, siblings, item, Uri.fromFile(file).toString()
+                    )
                     startActivity(Intent(this, ViewerActivity::class.java).apply {
                         putExtra(ViewerActivity.EXTRA_URI, android.net.Uri.fromFile(file).toString())
                         putExtra(ViewerActivity.EXTRA_NAME, entry.name)

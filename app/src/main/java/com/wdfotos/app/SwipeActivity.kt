@@ -35,11 +35,15 @@ class SwipeActivity : Activity() {
     companion object {
         var localItems: List<MediaItem> = emptyList()
         var cloudEntries: List<TelegramEntry> = emptyList()
+        var webdavEntries: List<WebDavEntry> = emptyList()
+        var webdavStorage: CloudStorage? = null
         var titleText: String = ""
         const val EXTRA_CLOUD = "cloud"
+        const val EXTRA_WEBDAV = "webdav"
     }
 
     private var cloud = false
+    private var webdav = false
     private var index = 0
     private val decisions = ArrayList<Boolean>()
     private lateinit var cardHost: FrameLayout
@@ -49,18 +53,27 @@ class SwipeActivity : Activity() {
     private lateinit var undoButton: ImageView
     private var finished = false
 
-    private val total: Int get() = if (cloud) cloudEntries.size else localItems.size
+    private val total: Int
+        get() = when {
+            webdav -> webdavEntries.size
+            cloud -> cloudEntries.size
+            else -> localItems.size
+        }
     private val marked: Int get() = decisions.count { it }
     private val kept: Int get() = decisions.count { !it }
     private val markedSize: Long
         get() = decisions.indices.filter { decisions[it] }.sumOf { sizeAt(it) }
 
-    private fun sizeAt(i: Int): Long =
-        if (cloud) cloudEntries[i].size else localItems[i].sizeBytes
+    private fun sizeAt(i: Int): Long = when {
+        webdav -> webdavEntries[i].size
+        cloud -> cloudEntries[i].size
+        else -> localItems[i].sizeBytes
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         cloud = intent.getBooleanExtra(EXTRA_CLOUD, false)
+        webdav = intent.getBooleanExtra(EXTRA_WEBDAV, false)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(C.surface)
@@ -251,7 +264,49 @@ class SwipeActivity : Activity() {
         val name: String
         val meta: String
         val isVideo: Boolean
-        if (cloud) {
+        if (webdav) {
+            val entry = webdavEntries[i]
+            val storage = webdavStorage
+            name = entry.name
+            meta = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
+                .format(Date(entry.dateMillis)) + " · " + formatSize(entry.size) +
+                if (storage != null) " · " + storage.name else ""
+            isVideo = entry.isVideo
+            val preview = storage?.let {
+                WebDavService.previewFile(this, it, entry.path)
+            }
+            if (preview != null) {
+                Executors.newSingleThreadExecutor().execute {
+                    val bitmap = try {
+                        android.graphics.BitmapFactory.decodeFile(preview.absolutePath)
+                    } catch (e: Exception) { null }
+                    runOnUiThread { if (bitmap != null) image.setImageBitmap(bitmap) }
+                }
+            } else {
+                frame.addView(ImageView(this).apply {
+                    setImageResource(
+                        if (entry.encrypted) R.drawable.ic_lock else R.drawable.ic_cloud
+                    )
+                    setColorFilter(C.onVariant)
+                }, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER))
+                if (storage != null) {
+                    Executors.newSingleThreadExecutor().execute {
+                        val generated =
+                            WebDavService.ensurePreview(this, storage, entry)
+                        if (generated != null) {
+                            val bitmap = try {
+                                android.graphics.BitmapFactory.decodeFile(
+                                    generated.absolutePath
+                                )
+                            } catch (e: Exception) { null }
+                            runOnUiThread {
+                                if (bitmap != null) image.setImageBitmap(bitmap)
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (cloud) {
             val entry = cloudEntries[i]
             name = entry.name
             meta = entry.date.take(10) + " · " + formatSize(entry.size)
@@ -436,7 +491,12 @@ class SwipeActivity : Activity() {
         val builder = AlertDialog.Builder(this)
             .setTitle(getString(R.string.swipe_confirm_title, marked))
             .setMessage(
-                getString(R.string.swipe_confirm_body, formatSize(markedSize))
+                getString(R.string.swipe_confirm_body, formatSize(markedSize)) +
+                    when {
+                        webdav -> "\n" + getString(R.string.delete_webdav_body)
+                        cloud -> "\n" + getString(R.string.delete_telegram_body)
+                        else -> ""
+                    }
             )
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.delete) { _, _ -> deleteMarked() }
@@ -454,7 +514,7 @@ class SwipeActivity : Activity() {
             finish()
             return
         }
-        if (cloud) {
+        if (cloud || webdav) {
             val progress = AlertDialog.Builder(this)
                 .setMessage(R.string.swipe_deleting)
                 .setCancelable(false)
@@ -464,7 +524,14 @@ class SwipeActivity : Activity() {
                 var failed = 0
                 for (i in markedIndexes) {
                     val ok = try {
-                        TelegramService.deleteEntry(this, cloudEntries[i])
+                        if (webdav) {
+                            val storage = webdavStorage
+                            storage != null && WebDavService.deleteEntry(
+                                this, storage, webdavEntries[i]
+                            )
+                        } else {
+                            TelegramService.deleteEntry(this, cloudEntries[i])
+                        }
                     } catch (e: Exception) {
                         false
                     }

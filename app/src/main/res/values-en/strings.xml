@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">wdFotos</string>
-    <string name="version_label">Version 0.5.0 · Kotlin</string>
+    <string name="version_label">Version 0.6.0 · Kotlin</string>
     <string name="tab_home">Home</string>
     <string name="tab_local">Local</string>
     <string name="tab_cloud">Cloud</string>
@@ -173,4 +173,34 @@
     <string name="background_sync_desc">Automatic index replica and sync with the selected cloud</string>
     <string name="sync_destination">Destination: %1$s</string>
     <string name="all_synced">Everything is synced with the selected cloud.</string>
+
+    <string name="selected_count">%1$d selected</string>
+    <string name="select">Select</string>
+    <string name="select_all">Select all</string>
+    <string name="encrypt">Encrypt</string>
+    <string name="upload">Upload</string>
+    <string name="delete_device">Delete from device</string>
+    <string name="delete_also_telegram">Delete also from Telegram</string>
+    <string name="delete_from_telegram">Delete from Telegram</string>
+    <string name="delete_from_webdav">Delete from WebDAV</string>
+    <string name="delete_selected_title">Delete %1$d items?</string>
+    <string name="delete_local_body">They will be deleted from the device. This cannot be undone.</string>
+    <string name="delete_local_telegram_body">They will be deleted from the device and also from Telegram (original, preview and index) those already uploaded: %1$d. This cannot be undone.</string>
+    <string name="delete_telegram_body">The original and preview will be deleted from Telegram and removed from the index. Any local copy is kept. This cannot be undone.</string>
+    <string name="delete_webdav_body">They will be deleted from the selected WebDAV cloud. Any local copy is kept. This cannot be undone.</string>
+    <string name="deleted_count">Deleted: %1$d · Failed: %2$d</string>
+    <string name="preparing">Preparing %1$d/%2$d…</string>
+    <string name="encrypt_no_password">Set the encryption password first in Settings → Telegram.</string>
+    <string name="info">Information</string>
+    <string name="viewer_counter">%1$d of %2$d</string>
+    <string name="auto_sync">Background sync</string>
+    <string name="auto_sync_on">On · every %1$d h</string>
+    <string name="auto_sync_off">Off</string>
+    <string name="auto_sync_wifi">Wi-Fi only</string>
+    <string name="auto_sync_charging">Charging only</string>
+    <string name="auto_sync_interval">Interval</string>
+    <string name="auto_sync_last">Last sync: %1$s</string>
+    <string name="auto_sync_never">none yet</string>
+    <string name="auto_sync_desc">Uploads new photos to the selected cloud in the background, without opening the app. No libraries: Android scheduled work.</string>
+    <string name="hours">%1$d h</string>
 </resources>

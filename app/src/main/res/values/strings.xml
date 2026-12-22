@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">wdFotos</string>
-    <string name="version_label">Versión 0.5.0 · Kotlin</string>
+    <string name="version_label">Versión 0.6.0 · Kotlin</string>
     <string name="tab_home">Inicio</string>
     <string name="tab_local">Local</string>
     <string name="tab_cloud">Nube</string>
@@ -173,4 +173,34 @@
     <string name="background_sync_desc">Réplica automática del índice y sincronización con la nube seleccionada</string>
     <string name="sync_destination">Destino: %1$s</string>
     <string name="all_synced">Todo sincronizado con la nube seleccionada.</string>
+
+    <string name="selected_count">%1$d seleccionadas</string>
+    <string name="select">Seleccionar</string>
+    <string name="select_all">Seleccionar todo</string>
+    <string name="encrypt">Cifrar</string>
+    <string name="upload">Subir</string>
+    <string name="delete_device">Eliminar del dispositivo</string>
+    <string name="delete_also_telegram">Eliminar también de Telegram</string>
+    <string name="delete_from_telegram">Eliminar de Telegram</string>
+    <string name="delete_from_webdav">Eliminar de WebDAV</string>
+    <string name="delete_selected_title">¿Eliminar %1$d elementos?</string>
+    <string name="delete_local_body">Se eliminarán del dispositivo. Esta acción no se puede deshacer.</string>
+    <string name="delete_local_telegram_body">Se eliminarán del dispositivo y también de Telegram (original, preview e índice) los que estén subidos: %1$d. Esta acción no se puede deshacer.</string>
+    <string name="delete_telegram_body">Se eliminarán de Telegram el original y la preview, y se retirarán del índice. No se borra la copia local si la hay. Esta acción no se puede deshacer.</string>
+    <string name="delete_webdav_body">Se eliminarán de la nube WebDAV seleccionada. No se borra la copia local si la hay. Esta acción no se puede deshacer.</string>
+    <string name="deleted_count">Eliminados: %1$d · Fallos: %2$d</string>
+    <string name="preparing">Preparando %1$d/%2$d…</string>
+    <string name="encrypt_no_password">Pon primero la contraseña de cifrado en Ajustes → Telegram.</string>
+    <string name="info">Información</string>
+    <string name="viewer_counter">%1$d de %2$d</string>
+    <string name="auto_sync">Sincronización automática</string>
+    <string name="auto_sync_on">Activada · cada %1$d h</string>
+    <string name="auto_sync_off">Desactivada</string>
+    <string name="auto_sync_wifi">Solo con Wi-Fi</string>
+    <string name="auto_sync_charging">Solo cargando</string>
+    <string name="auto_sync_interval">Intervalo</string>
+    <string name="auto_sync_last">Última sincronización: %1$s</string>
+    <string name="auto_sync_never">todavía ninguna</string>
+    <string name="auto_sync_desc">Sube las fotos nuevas a la nube seleccionada en segundo plano, sin abrir la app. Sin librerías: trabajo programado de Android.</string>
+    <string name="hours">%1$d h</string>
 </resources>

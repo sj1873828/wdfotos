@@ -21,6 +21,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.MediaController
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import android.widget.VideoView
@@ -28,12 +29,28 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-// Visor a pantalla completa: imagen con zoom de dedos y arrastre,
-// vídeo reproduciendo a pantalla completa. Tocar muestra u oculta la
-// cabecera con la flecha ← (sin texto), el nombre y la nube.
+// Una página del visor. En local trae su URI; en nube puede venir sin
+// URI y se descarga/descifra al llegar a ella (pageLoader).
+data class ViewerPage(
+    val uri: String?,
+    val name: String,
+    val isVideo: Boolean,
+    val size: Long,
+    val dateSeconds: Long,
+    val mime: String,
+    val cloud: String,
+    val info: String,
+    val ref: String = ""
+)
+
+// Visor a pantalla completa deslizable entre fotos y vídeos, como en
+// pho: deslizar a izquierda/derecha o flechas laterales, contador,
+// cabecera con flecha ← sola, compartir e información completa.
+// Imagen con zoom de dedos; vídeo reproduciendo con controles.
 class ViewerActivity : Activity() {
 
     companion object {
@@ -44,26 +61,264 @@ class ViewerActivity : Activity() {
         const val EXTRA_DATE = "date"
         const val EXTRA_MIME = "mime"
         const val EXTRA_CLOUD = "cloud"
+
+        var pages: List<ViewerPage> = emptyList()
+        var startIndex: Int = 0
+        // Descarga una página de nube y devuelve su URI local.
+        var pageLoader: ((ViewerPage, (String?, String?) -> Unit) -> Unit)? = null
     }
 
     private lateinit var header: LinearLayout
+    private lateinit var infoText: TextView
+    private lateinit var counterText: TextView
+    private lateinit var infoPanel: ScrollView
+    private lateinit var pageHost: FrameLayout
+    private lateinit var statusText: TextView
     private var headerVisible = true
+    private var index = 0
+    private var videoView: VideoView? = null
+    private var loadToken = 0
+
+    private fun currentPages(): List<ViewerPage> {
+        if (pages.isNotEmpty()) return pages
+        val isVideo = intent.getBooleanExtra(EXTRA_VIDEO, false)
+        return listOf(
+            ViewerPage(
+                uri = intent.getStringExtra(EXTRA_URI),
+                name = intent.getStringExtra(EXTRA_NAME) ?: "",
+                isVideo = isVideo,
+                size = intent.getLongExtra(EXTRA_SIZE, 0L),
+                dateSeconds = intent.getLongExtra(EXTRA_DATE, 0L),
+                mime = intent.getStringExtra(EXTRA_MIME)
+                    ?: if (isVideo) "video/*" else "image/*",
+                cloud = intent.getStringExtra(EXTRA_CLOUD) ?: "",
+                info = ""
+            )
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        val uri = Uri.parse(intent.getStringExtra(EXTRA_URI) ?: "")
-        val name = intent.getStringExtra(EXTRA_NAME) ?: ""
-        val isVideo = intent.getBooleanExtra(EXTRA_VIDEO, false)
-        val size = intent.getLongExtra(EXTRA_SIZE, 0L)
-        val date = intent.getLongExtra(EXTRA_DATE, 0L)
-        val mime = intent.getStringExtra(EXTRA_MIME)
-            ?: if (isVideo) "video/*" else "image/*"
-        val cloud = intent.getStringExtra(EXTRA_CLOUD) ?: ""
-
+        index = startIndex.coerceIn(0, max(0, currentPages().size - 1))
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        pageHost = FrameLayout(this)
+        root.addView(pageHost, match())
+        statusText = TextView(this).apply {
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        root.addView(statusText, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER
+        ))
 
-        if (isVideo) {
+        header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.argb(160, 0, 0, 0))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        }
+        val back = ImageView(this).apply {
+            setImageResource(R.drawable.ic_back)
+            setColorFilter(Color.WHITE)
+            contentDescription = getString(R.string.back)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+            isClickable = true
+            setOnClickListener { finish() }
+        }
+        header.addView(back)
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), 0, dp(8), 0)
+        }
+        infoText = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            maxLines = 2
+        }
+        counterText = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.rgb(200, 200, 200))
+        }
+        texts.addView(infoText)
+        texts.addView(counterText)
+        header.addView(
+            texts,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        header.addView(Button(this).apply {
+            text = "ⓘ"
+            isAllCaps = false
+            contentDescription = getString(R.string.info)
+            setOnClickListener { toggleInfo() }
+        })
+        header.addView(Button(this).apply {
+            text = getString(R.string.share)
+            isAllCaps = false
+            setOnClickListener { shareCurrent() }
+        })
+        root.addView(header, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP
+        ))
+
+        // Flechas laterales para pasar de foto sin deslizar.
+        root.addView(sideArrow("‹", Gravity.START or Gravity.CENTER_VERTICAL) {
+            move(-1)
+        })
+        root.addView(sideArrow("›", Gravity.END or Gravity.CENTER_VERTICAL) {
+            move(1)
+        })
+
+        infoPanel = ScrollView(this).apply {
+            setBackgroundColor(Color.argb(210, 10, 14, 13))
+            visibility = View.GONE
+        }
+        root.addView(infoPanel, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
+        ))
+
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val bars = insets.getInsets(
+                WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
+            )
+            header.setPadding(dp(8), dp(6) + bars.top, dp(8), dp(6))
+            infoPanel.setPadding(0, 0, 0, bars.bottom)
+            insets
+        }
+        setContentView(root)
+        root.requestApplyInsets()
+        enterFullscreen()
+        render()
+    }
+
+    private fun match() = FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+    )
+
+    private fun sideArrow(symbol: String, gravity: Int, onClick: () -> Unit): View =
+        TextView(this).apply {
+            text = symbol
+            textSize = 40f
+            setTextColor(Color.argb(200, 255, 255, 255))
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(18), dp(10), dp(18))
+            isClickable = true
+            setOnClickListener { onClick() }
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, gravity
+            )
+        }
+
+    private fun move(delta: Int) {
+        val list = currentPages()
+        val next = index + delta
+        if (next < 0 || next >= list.size) return
+        index = next
+        render()
+    }
+
+    private fun render() {
+        val list = currentPages()
+        if (list.isEmpty()) return
+        val page = list[index]
+        loadToken++
+        val token = loadToken
+        videoView?.stopPlayback()
+        videoView = null
+        pageHost.removeAllViews()
+        infoPanel.visibility = View.GONE
+        val dateText = if (page.dateSeconds > 0) {
+            SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
+                .format(Date(page.dateSeconds * 1000))
+        } else {
+            ""
+        }
+        infoText.text = listOf(page.name, page.cloud)
+            .filter { it.isNotEmpty() }.joinToString(" · ")
+        counterText.text = getString(
+            R.string.viewer_counter, index + 1, list.size
+        ) + if (dateText.isNotEmpty()) " · $dateText" else ""
+        buildInfo(page, dateText)
+        val uriText = page.uri
+        if (uriText.isNullOrEmpty()) {
+            statusText.text = getString(
+                if (page.cloud == "Telegram") R.string.tg_downloading
+                else R.string.webdav_downloading
+            )
+            statusText.visibility = View.VISIBLE
+            val loader = pageLoader
+            if (loader == null) {
+                statusText.text = getString(R.string.error_open)
+                return
+            }
+            loader(page) { loadedUri, error ->
+                runOnUiThread {
+                    if (token != loadToken) return@runOnUiThread
+                    if (loadedUri != null) {
+                        pages = pages.mapIndexed { i, p ->
+                            if (i == index) p.copy(uri = loadedUri) else p
+                        }
+                        render()
+                    } else {
+                        statusText.text = error ?: getString(R.string.error_open)
+                    }
+                }
+            }
+            return
+        }
+        statusText.visibility = View.GONE
+        showMedia(page, Uri.parse(uriText), token)
+    }
+
+    private fun buildInfo(page: ViewerPage, dateText: String) {
+        val lines = ArrayList<String>()
+        lines.add(page.name)
+        if (page.cloud.isNotEmpty()) lines.add("Nube: ${page.cloud}")
+        if (dateText.isNotEmpty()) lines.add("Fecha: $dateText")
+        if (page.size > 0) lines.add("Tamaño: ${formatSize(page.size)}")
+        lines.add("Tipo: ${page.mime}")
+        if (page.info.isNotEmpty()) lines.add(page.info)
+        infoPanel.removeAllViews()
+        infoPanel.addView(TextView(this).apply {
+            text = lines.joinToString("\n")
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setPadding(dp(20), dp(16), dp(20), dp(20))
+        })
+    }
+
+    private fun toggleInfo() {
+        infoPanel.visibility =
+            if (infoPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+    }
+
+    private fun shareCurrent() {
+        val page = currentPages().getOrNull(index) ?: return
+        val uriText = page.uri ?: run {
+            Toast.makeText(this, R.string.error_open, Toast.LENGTH_SHORT).show()
+            return
+        }
+        var uri = Uri.parse(uriText)
+        if (uri.scheme == "file") {
+            val file = java.io.File(uri.path ?: "")
+            if (file.exists()) uri = ShareProvider.uriFor(file)
+        }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = page.mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(send, getString(R.string.share)))
+    }
+
+    private fun showMedia(page: ViewerPage, uri: Uri, token: Int) {
+        if (page.isVideo) {
             val video = VideoView(this).apply {
                 setVideoURI(uri)
                 val controller = MediaController(this@ViewerActivity)
@@ -79,22 +334,20 @@ class ViewerActivity : Activity() {
                     ).show()
                     true
                 }
-                setOnClickListener { toggleHeader() }
             }
-            root.addView(video, FrameLayout.LayoutParams(
+            videoView = video
+            pageHost.addView(video, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                Gravity.CENTER
+                ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER
             ))
+            attachPageSwipe(video)
         } else {
             val image = ZoomImageView(this).apply {
-                contentDescription = name
+                contentDescription = page.name
                 onTap = { toggleHeader() }
+                onSwipe = { delta -> move(delta) }
             }
-            root.addView(image, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            ))
+            pageHost.addView(image, match())
             val maxSide = maxOf(
                 resources.displayMetrics.widthPixels,
                 resources.displayMetrics.heightPixels
@@ -106,8 +359,28 @@ class ViewerActivity : Activity() {
                     null
                 }
                 runOnUiThread {
+                    if (token != loadToken) return@runOnUiThread
                     if (bitmap != null) {
                         image.setBitmap(bitmap)
+                        val pageNow = currentPages().getOrNull(index)
+                        if (pageNow != null && !pageNow.info.contains("×")) {
+                            val dateText = if (pageNow.dateSeconds > 0) {
+                                SimpleDateFormat(
+                                    "dd/MM/yyyy HH:mm", Locale.getDefault()
+                                ).format(Date(pageNow.dateSeconds * 1000))
+                            } else {
+                                ""
+                            }
+                            buildInfo(
+                                pageNow.copy(
+                                    info = listOf(
+                                        pageNow.info,
+                                        "${bitmap.width} × ${bitmap.height}"
+                                    ).filter { it.isNotEmpty() }.joinToString("\n")
+                                ),
+                                dateText
+                            )
+                        }
                     } else {
                         Toast.makeText(
                             this, R.string.error_open, Toast.LENGTH_SHORT
@@ -116,71 +389,37 @@ class ViewerActivity : Activity() {
                 }
             }
         }
+    }
 
-        header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.argb(160, 0, 0, 0))
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-        }
-        // Solo la flecha ←, sin texto, como en pho.
-        val back = ImageView(this).apply {
-            setImageResource(R.drawable.ic_back)
-            setColorFilter(Color.WHITE)
-            contentDescription = getString(R.string.back)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
-            isClickable = true
-            setOnClickListener { finish() }
-        }
-        header.addView(back)
-        val info = TextView(this).apply {
-            val dateText = if (date > 0) {
-                SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
-                    .format(Date(date * 1000))
-            } else {
-                ""
-            }
-            text = listOf(name, cloud, dateText, formatSize(size))
-                .filter { it.isNotEmpty() }
-                .joinToString("\n")
-            textSize = 13f
-            setTextColor(Color.WHITE)
-            setPadding(dp(8), 0, dp(8), 0)
-        }
-        header.addView(
-            info,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        )
-        val share = Button(this).apply {
-            text = getString(R.string.share)
-            isAllCaps = false
-            setOnClickListener {
-                val send = Intent(Intent.ACTION_SEND).apply {
-                    type = mime
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    // Deslizar sobre el vídeo para cambiar de página.
+    private fun attachPageSwipe(view: View) {
+        var downX = 0f
+        var downY = 0f
+        view.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    false
                 }
-                startActivity(Intent.createChooser(send, getString(R.string.share)))
+                MotionEvent.ACTION_UP -> {
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    if (abs(dx) > dp(70) && abs(dx) > abs(dy) * 1.5f) {
+                        move(if (dx < 0) 1 else -1)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                else -> false
             }
         }
-        header.addView(share)
-        root.addView(header, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP
-        ))
+    }
 
-        root.setOnApplyWindowInsetsListener { _, insets ->
-            val bars = insets.getInsets(
-                WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
-            )
-            header.setPadding(dp(8), dp(6) + bars.top, dp(8), dp(6))
-            insets
-        }
-        setContentView(root)
-        root.requestApplyInsets()
-        enterFullscreen()
+    override fun onPause() {
+        super.onPause()
+        videoView?.pause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -201,6 +440,7 @@ class ViewerActivity : Activity() {
     private fun toggleHeader() {
         headerVisible = !headerVisible
         header.visibility = if (headerVisible) View.VISIBLE else View.GONE
+        if (!headerVisible) infoPanel.visibility = View.GONE
         if (headerVisible) enterFullscreen()
     }
 
@@ -208,9 +448,11 @@ class ViewerActivity : Activity() {
 }
 
 // Imagen con zoom de dedos, arrastre y doble toque, sin librerías.
+// Sin zoom, deslizar horizontal cambia de foto en el visor.
 class ZoomImageView(context: Context) : ImageView(context) {
 
     var onTap: (() -> Unit)? = null
+    var onSwipe: ((Int) -> Unit)? = null
 
     private val matrix = Matrix()
     private var scale = 1f
@@ -314,7 +556,9 @@ class ZoomImageView(context: Context) : ImageView(context) {
                 downY = event.y
             }
             MotionEvent.ACTION_MOVE -> {
-                if (!scaleDetector.isInProgress && event.pointerCount == 1) {
+                if (!scaleDetector.isInProgress && event.pointerCount == 1 &&
+                    scale > minScale * 1.05f
+                ) {
                     matrix.postTranslate(
                         event.x - lastTouch.x, event.y - lastTouch.y
                     )
@@ -324,13 +568,18 @@ class ZoomImageView(context: Context) : ImageView(context) {
                 }
             }
             MotionEvent.ACTION_UP -> {
-                val moved = max(
-                    kotlin.math.abs(event.x - downX),
-                    kotlin.math.abs(event.y - downY)
-                )
+                val dx = event.x - downX
+                val dy = event.y - downY
+                val moved = max(abs(dx), abs(dy))
+                // Sin zoom, deslizar horizontal pasa de foto.
+                if (scale <= minScale * 1.05f && abs(dx) > width / 5f &&
+                    abs(dx) > abs(dy) * 1.5f
+                ) {
+                    onSwipe?.invoke(if (dx < 0) 1 else -1)
+                    return true
+                }
                 if (moved < 24 && event.eventTime - downTime < 300) {
                     if (event.eventTime - lastTapTime < 350) {
-                        // Doble toque: alterna entre ajuste y zoom x2,5.
                         if (scale > minScale * 1.05f) {
                             fitToView()
                         } else {
