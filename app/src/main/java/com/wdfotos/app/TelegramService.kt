@@ -287,15 +287,16 @@ object TelegramService {
         connection.outputStream.use { out ->
             fun field(name: String, value: String) {
                 out.write(
-                    "--$boundary\r\nContent-Disposition: form-data; " +
-                        "name=\"$name\"\r\n\r\n$value\r\n".toByteArray(Charsets.UTF_8)
+                    ("--$boundary\r\nContent-Disposition: form-data; " +
+                        "name=\"$name\"\r\n\r\n$value\r\n")
+                        .toByteArray(Charsets.UTF_8)
                 )
             }
             field("chat_id", TelegramSettings.botChatId(context))
             TelegramSettings.topicId(context)?.let { field("message_thread_id", it.toString()) }
             out.write(
-                "--$boundary\r\nContent-Disposition: form-data; name=\"document\"; " +
-                    "filename=\"$remoteName\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+                ("--$boundary\r\nContent-Disposition: form-data; name=\"document\"; " +
+                    "filename=\"$remoteName\"\r\nContent-Type: application/octet-stream\r\n\r\n")
                     .toByteArray(Charsets.UTF_8)
             )
             file.inputStream().use { it.copyTo(out) }
