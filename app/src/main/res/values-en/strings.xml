@@ -69,7 +69,7 @@
     <string name="filter_videos">Videos</string>
     <string name="upload_telegram">Upload to Telegram</string>
     <string name="tg_client_title">Telegram account (TDLib)</string>
-    <string name="tg_client_desc">Sign in as your own account: up to 2 GB per file. Get api_id and api_hash at my.telegram.org; they are only stored in this phone's secure store.</string>
+    <string name="tg_client_desc">Sign in as your own account: up to 2 GB per file. Get api_id and api_hash at my.telegram.org; they are only stored in this phone\'s secure store.</string>
     <string name="tg_api_id">api_id</string>
     <string name="tg_api_hash">api_hash</string>
     <string name="tg_phone">Phone (+34…)</string>
