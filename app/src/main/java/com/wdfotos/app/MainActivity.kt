@@ -96,7 +96,7 @@ class MainActivity : Activity() {
             setPadding(dp(2), 0, dp(2), dp(2))
             this.adapter = this@MainActivity.adapter
             setOnItemClickListener { _, _, position, _ ->
-                val item = adapter.itemAt(position)
+                val item = this@MainActivity.adapter.itemAt(position)
                 val intent = Intent(this@MainActivity, ViewerActivity::class.java).apply {
                     putExtra(ViewerActivity.EXTRA_URI, item.uri.toString())
                     putExtra(ViewerActivity.EXTRA_NAME, item.name)
