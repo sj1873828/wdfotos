@@ -7,12 +7,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -27,8 +29,10 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -59,6 +63,11 @@ class MainActivity : Activity() {
     private lateinit var overlayHost: FrameLayout
     private val navItems = ArrayList<LinearLayout>()
     private var localBucket: String? = null
+    private var tgStatusText: TextView? = null
+    private var tgDiagText: TextView? = null
+    private var tgCodeRow: LinearLayout? = null
+    private var tgPasswordRow: LinearLayout? = null
+    private var tgDestinationRow: LinearLayout? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -72,6 +81,14 @@ class MainActivity : Activity() {
         overlayHost = FrameLayout(this).apply { visibility = View.GONE }
         root.addView(overlayHost, match())
         setContentView(root)
+        TelegramIndex.load(this)
+        TdTelegram.addListener {
+            runOnUiThread {
+                refreshTelegramStatus()
+                if (tab == 2 && overlayHost.visibility != View.VISIBLE) showTab(2)
+            }
+        }
+        if (TelegramSettings.clientConfigured(this)) TdTelegram.start(this)
         showTab(0)
         if (hasPermission()) loadGallery() else requestPermissions(requiredPermissions(), 1)
     }
@@ -288,11 +305,13 @@ class MainActivity : Activity() {
             menu.add(0, 1, 0, if (pinned) R.string.unpin else R.string.pin)
             menu.add(0, 2, 1, R.string.add_to_album)
             menu.add(0, 3, 2, R.string.share)
+            menu.add(0, 4, 3, R.string.upload_telegram)
             setOnMenuItemClickListener { mi ->
                 when (mi.itemId) {
                     1 -> { togglePin(item.id); showTab(tab) }
                     2 -> addToAlbumDialog(item)
                     3 -> share(item)
+                    4 -> uploadToTelegram(listOf(item), onlyNew = false)
                 }
                 true
             }
@@ -702,7 +721,7 @@ class MainActivity : Activity() {
             root.addView(chipRow)
         }
         if (!local) {
-            root.addView(cloudEmpty(), LinearLayout.LayoutParams(
+            root.addView(cloudPage(), LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             ))
             return root
@@ -998,7 +1017,7 @@ class MainActivity : Activity() {
             column.addView(listRow(
                 R.drawable.ic_send, getString(R.string.telegram),
                 getString(R.string.telegram_desc)
-            ) { toastPhase(2) })
+            ) { openTelegram() })
             column.addView(listRow(
                 R.drawable.ic_cloud_sync, getString(R.string.background_sync)
             ) { toastPhase(3) })
@@ -1031,17 +1050,25 @@ class MainActivity : Activity() {
 
     private fun openStorageSettings() {
         openOverlay(getString(R.string.storage_setting)) { column ->
-            column.addView(text(
-                getString(R.string.no_storages), 15f, C.onVariant
-            ).apply { setPadding(dp(20), dp(16), dp(20), dp(8)) })
+            val telegramConfigured = TelegramSettings.configured(this)
+            column.addView(listRow(
+                R.drawable.ic_send, getString(R.string.telegram),
+                if (telegramConfigured) {
+                    TelegramSettings.targetChatTitle(this)
+                        .ifEmpty { getString(R.string.tg_saved_messages) }
+                } else {
+                    getString(R.string.telegram_desc)
+                }
+            ) { openTelegram() })
             column.addView(listRow(
                 R.drawable.ic_cloud, getString(R.string.add_webdav),
                 getString(R.string.webdav_desc)
             ) { toastPhase(3) })
-            column.addView(listRow(
-                R.drawable.ic_send, getString(R.string.telegram),
-                getString(R.string.telegram_desc)
-            ) { toastPhase(2) })
+            if (!telegramConfigured) {
+                column.addView(text(
+                    getString(R.string.no_storages), 15f, C.onVariant
+                ).apply { setPadding(dp(20), dp(16), dp(20), dp(8)) })
+            }
         }
     }
 
@@ -1103,4 +1130,598 @@ class MainActivity : Activity() {
             }
         }
     }
+    // ---------- Telegram (fase 2) ----------
+
+    private fun tgField(
+        label: String, value: String, obscure: Boolean = false,
+        inputType: Int = InputType.TYPE_CLASS_TEXT
+    ): EditText {
+        return EditText(this).apply {
+            hint = label
+            setText(value)
+            setTextColor(C.onSurface)
+            setHintTextColor(C.onVariant)
+            background = rounded(C.container, 12)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(dp(16), dp(8), dp(16), 0) }
+            this.inputType = if (obscure) {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            } else {
+                inputType
+            }
+            isSingleLine = true
+        }
+    }
+
+    private fun tgButton(label: String, onClick: () -> Unit): Button {
+        return Button(this).apply {
+            text = label
+            isAllCaps = false
+            setTextColor(C.onPrimaryContainer)
+            background = rounded(C.primaryContainer, 20)
+            setPadding(dp(20), dp(10), dp(20), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(dp(16), dp(12), dp(8), 0) }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    private fun runTelegram(work: () -> String) {
+        Executors.newSingleThreadExecutor().execute {
+            val message = try {
+                work()
+            } catch (e: Exception) {
+                e.message ?: e.toString()
+            }
+            runOnUiThread {
+                if (message.isNotEmpty()) toast(message)
+                refreshTelegramStatus()
+            }
+        }
+    }
+
+    private fun refreshTelegramStatus() {
+        val state = TdTelegram.authState
+        tgStatusText?.text = when (state) {
+            "ready" -> getString(R.string.tg_session_ready)
+            "waitCode" -> getString(R.string.tg_wait_code)
+            "waitPassword" -> getString(R.string.tg_wait_password)
+            "connecting", "waitParameters", "waitPhone" ->
+                getString(R.string.tg_connecting)
+            else -> getString(R.string.tg_session_closed)
+        } + if (TdTelegram.lastError.isNotEmpty()) {
+            "\n" + TdTelegram.lastError
+        } else {
+            ""
+        }
+        tgCodeRow?.visibility = if (state == "waitCode") View.VISIBLE else View.GONE
+        tgPasswordRow?.visibility =
+            if (state == "waitPassword") View.VISIBLE else View.GONE
+        tgDestinationRow?.visibility =
+            if (state == "ready") View.VISIBLE else View.GONE
+        tgDiagText?.text = diagnosticText()
+    }
+
+    private fun diagnosticText(): String {
+        val base = getString(
+            R.string.tg_diagnostic,
+            TelegramIndex.entries.size,
+            TelegramIndex.countLocalPreviews(this)
+        )
+        return if (TelegramIndex.lastError.isNotEmpty()) {
+            base + "\n" + getString(R.string.tg_last_error, TelegramIndex.lastError)
+        } else {
+            base
+        }
+    }
+
+    private fun openTelegram() {
+        TelegramIndex.load(this)
+        if (TelegramSettings.clientConfigured(this)) TdTelegram.start(this)
+        openOverlay(getString(R.string.telegram)) { column ->
+            column.addView(listRow(
+                R.drawable.ic_send, getString(R.string.tg_client_title),
+                getString(R.string.tg_client_desc)
+            ))
+            val apiId = tgField(
+                getString(R.string.tg_api_id), TelegramSettings.apiId(this),
+                inputType = InputType.TYPE_CLASS_NUMBER
+            )
+            val apiHash = tgField(
+                getString(R.string.tg_api_hash), TelegramSettings.apiHash(this),
+                obscure = true
+            )
+            val phone = tgField(
+                getString(R.string.tg_phone), TelegramSettings.phone(this),
+                inputType = InputType.TYPE_CLASS_PHONE
+            )
+            column.addView(apiId)
+            column.addView(apiHash)
+            column.addView(phone)
+            tgStatusText = text("", 15f, C.onVariant).apply {
+                setPadding(dp(20), dp(14), dp(20), 0)
+            }
+            column.addView(tgStatusText)
+            val code = tgField(
+                getString(R.string.tg_code), "",
+                inputType = InputType.TYPE_CLASS_NUMBER
+            )
+            tgCodeRow = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(code)
+                addView(tgButton(getString(R.string.tg_send_code)) {
+                    runTelegram {
+                        TdTelegram.submitCode(code.text.toString())
+                        runOnUiThread { code.setText("") }
+                        ""
+                    }
+                })
+            }
+            column.addView(tgCodeRow)
+            val password2fa = tgField(
+                getString(R.string.tg_password2fa), "", obscure = true
+            )
+            tgPasswordRow = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(password2fa)
+                addView(tgButton(getString(R.string.tg_send_code)) {
+                    runTelegram {
+                        TdTelegram.submitPassword(password2fa.text.toString())
+                        runOnUiThread { password2fa.setText("") }
+                        ""
+                    }
+                })
+            }
+            column.addView(tgPasswordRow)
+            val connectRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            connectRow.addView(tgButton(getString(R.string.tg_connect)) {
+                if (apiId.text.isBlank() || apiHash.text.isBlank() ||
+                    phone.text.isBlank()
+                ) {
+                    toast(getString(R.string.tg_missing_fields))
+                } else {
+                    TelegramSettings.saveClient(
+                        this, apiId.text.toString(),
+                        apiHash.text.toString(), phone.text.toString()
+                    )
+                    phone.setText(TelegramSettings.phone(this))
+                    TdTelegram.start(this)
+                    refreshTelegramStatus()
+                }
+            })
+            connectRow.addView(tgButton(getString(R.string.tg_logout)) {
+                runTelegram {
+                    TdTelegram.logout()
+                    ""
+                }
+            })
+            column.addView(connectRow)
+            tgDestinationRow = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(listRow(
+                    R.drawable.ic_folder, getString(R.string.tg_destination),
+                    TelegramSettings.targetChatTitle(this@MainActivity)
+                        .ifEmpty { getString(R.string.tg_saved_messages) }
+                ) { openDestinationPicker() })
+            }
+            column.addView(tgDestinationRow)
+
+            val encryptSwitch = Switch(this).apply {
+                text = getString(R.string.tg_encrypt_default)
+                setTextColor(C.onSurface)
+                textSize = 16f
+                isChecked = TelegramSettings.encryptByDefault(this@MainActivity)
+                setPadding(dp(20), dp(18), dp(20), 0)
+                setOnCheckedChangeListener { _, checked ->
+                    TelegramSettings.saveEncryptByDefault(this@MainActivity, checked)
+                }
+            }
+            column.addView(encryptSwitch)
+            column.addView(text(
+                getString(R.string.tg_encrypt_desc), 13f, C.onVariant
+            ).apply { setPadding(dp(20), dp(4), dp(20), 0) })
+            val encPassword = tgField(
+                getString(R.string.tg_encryption_password),
+                TelegramSettings.encryptionPassword(this), obscure = true
+            )
+            column.addView(encPassword)
+
+            column.addView(listRow(
+                R.drawable.ic_send, getString(R.string.tg_bot_title)
+            ))
+            val botToken = tgField(
+                getString(R.string.tg_bot_token),
+                TelegramSettings.botToken(this), obscure = true
+            )
+            val botChat = tgField(
+                getString(R.string.tg_bot_chat), TelegramSettings.botChatId(this)
+            )
+            val topic = tgField(
+                getString(R.string.tg_topic),
+                TelegramSettings.topicId(this)?.toString() ?: "",
+                inputType = InputType.TYPE_CLASS_NUMBER
+            )
+            column.addView(botToken)
+            column.addView(botChat)
+            column.addView(topic)
+
+            fun saveAll() {
+                if (apiId.text.isNotBlank() || apiHash.text.isNotBlank() ||
+                    phone.text.isNotBlank()
+                ) {
+                    TelegramSettings.saveClient(
+                        this, apiId.text.toString(),
+                        apiHash.text.toString(), phone.text.toString()
+                    )
+                }
+                TelegramSettings.saveBot(
+                    this, botToken.text.toString(),
+                    botChat.text.toString(), topic.text.toString()
+                )
+                TelegramSettings.saveEncryptionPassword(
+                    this, encPassword.text.toString()
+                )
+                TelegramSettings.saveEncryptByDefault(this, encryptSwitch.isChecked)
+            }
+            val saveRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            saveRow.addView(tgButton(getString(R.string.tg_save)) {
+                saveAll()
+                toast(getString(R.string.tg_saved))
+            })
+            saveRow.addView(tgButton(getString(R.string.tg_test)) {
+                saveAll()
+                runTelegram {
+                    if (TelegramSettings.botConfigured(this)) {
+                        val bot = TelegramService.testBot(this)
+                        getString(R.string.tg_connection_ok) +
+                            if (bot.isNotEmpty()) ": @$bot" else ""
+                    } else if (TdTelegram.ensureAuthorized(this)) {
+                        getString(R.string.tg_session_ready)
+                    } else {
+                        getString(R.string.tg_session_closed)
+                    }
+                }
+            })
+            column.addView(saveRow)
+
+            val uploadRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            uploadRow.addView(tgButton(getString(R.string.tg_upload_new)) {
+                saveAll()
+                uploadToTelegram(allItems, onlyNew = true)
+            })
+            uploadRow.addView(tgButton(getString(R.string.tg_upload_all)) {
+                saveAll()
+                uploadToTelegram(allItems, onlyNew = false)
+            })
+            column.addView(uploadRow)
+            column.addView(tgButton(getString(R.string.tg_rebuild)) {
+                saveAll()
+                runTelegram {
+                    val changed = TelegramService.rebuildFromHistory(this)
+                    TelegramIndex.load(this)
+                    "Índice reconstruido: $changed entradas nuevas o completadas."
+                }
+            })
+
+            column.addView(listRow(
+                R.drawable.ic_cloud, getString(R.string.tg_history),
+                TelegramIndex.entries.size.toString()
+            ))
+            tgDiagText = text(diagnosticText(), 13f, C.onVariant).apply {
+                setPadding(dp(20), dp(4), dp(20), dp(12))
+            }
+            column.addView(tgDiagText)
+        }
+        refreshTelegramStatus()
+    }
+
+    private fun openDestinationPicker() {
+        openOverlay(getString(R.string.tg_destination)) { column ->
+            val status = text(getString(R.string.tg_connecting), 15f, C.onVariant)
+                .apply { setPadding(dp(20), dp(16), dp(20), 0) }
+            column.addView(status)
+            val listHost = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            column.addView(listHost)
+            fun render(choices: List<TelegramChatChoice>, header: String) {
+                listHost.removeAllViews()
+                listHost.addView(sectionTitle(header))
+                val search = tgField(getString(R.string.tg_search_destination), "")
+                listHost.addView(search)
+                val rows = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                }
+                listHost.addView(rows)
+                fun fill(filter: String) {
+                    rows.removeAllViews()
+                    choices.filter {
+                        filter.isEmpty() || it.title.contains(filter, ignoreCase = true)
+                    }.forEach { choice ->
+                        val kind = when (choice.kind) {
+                            "saved" -> getString(R.string.tg_kind_saved)
+                            "group" -> getString(R.string.tg_kind_group)
+                            "channel" -> getString(R.string.tg_kind_channel)
+                            else -> getString(R.string.tg_kind_private)
+                        }
+                        rows.addView(listRow(
+                            R.drawable.ic_folder, choice.title, kind
+                        ) {
+                            TelegramSettings.saveTarget(
+                                this, choice.id,
+                                if (choice.kind == "saved") "" else choice.title
+                            )
+                            toast(
+                                getString(R.string.tg_destination) + ": " +
+                                    choice.title
+                            )
+                            openTelegram()
+                        })
+                    }
+                }
+                fill("")
+                search.addTextChangedListener(object : android.text.TextWatcher {
+                    override fun beforeTextChanged(
+                        s: CharSequence?, start: Int, count: Int, after: Int
+                    ) { }
+                    override fun onTextChanged(
+                        s: CharSequence?, start: Int, before: Int, count: Int
+                    ) {
+                        fill(s?.toString() ?: "")
+                    }
+                    override fun afterTextChanged(s: android.text.Editable?) { }
+                })
+            }
+            fun load(limit: Int, header: String) {
+                status.visibility = View.VISIBLE
+                Executors.newSingleThreadExecutor().execute {
+                    try {
+                        val choices = TdTelegram.listChats(limit)
+                        runOnUiThread {
+                            status.visibility = View.GONE
+                            render(choices, header)
+                            if (limit < 200) {
+                                listHost.addView(
+                                    tgButton(getString(R.string.tg_see_all)) {
+                                        load(200, getString(R.string.tg_see_all))
+                                    }
+                                )
+                            }
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            status.text = e.message ?: e.toString()
+                        }
+                    }
+                }
+            }
+            load(50, getString(R.string.tg_last50))
+        }
+    }
+
+    private fun uploadToTelegram(items: List<MediaItem>, onlyNew: Boolean) {
+        if (items.isEmpty()) {
+            toast(getString(R.string.no_local_photos))
+            return
+        }
+        val progress = AlertDialog.Builder(this)
+            .setTitle(R.string.upload_telegram)
+            .setMessage(getString(R.string.tg_uploading, 0, items.size))
+            .setCancelable(false)
+            .create()
+        progress.show()
+        Executors.newSingleThreadExecutor().execute {
+            try {
+                val result = TelegramService.uploadItems(this, items, onlyNew) {
+                        done, total, _ ->
+                    runOnUiThread {
+                        progress.setMessage(
+                            getString(R.string.tg_uploading, done, total)
+                        )
+                    }
+                }
+                TelegramIndex.load(this)
+                runOnUiThread {
+                    progress.dismiss()
+                    toast(
+                        getString(
+                            R.string.tg_upload_done,
+                            result.uploaded, result.skipped, result.failed
+                        ) + if (result.errors.isNotEmpty()) {
+                            "\n" + result.errors.first()
+                        } else {
+                            ""
+                        }
+                    )
+                    refreshTelegramStatus()
+                    if (tab == 2) showTab(2)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    progress.dismiss()
+                    toast(e.message ?: e.toString())
+                }
+            }
+        }
+    }
+
+    // Nube → Telegram: previews internas del índice; al tocar, descarga
+    // y descifra el original. Diagnóstico visible y reconstrucción.
+    private fun cloudPage(): View {
+        TelegramIndex.load(this)
+        if (!TelegramSettings.configured(this) && TelegramIndex.entries.isEmpty()) {
+            return cloudEmpty()
+        }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(4), dp(8), dp(4))
+        }
+        header.addView(text(getString(R.string.tg_cloud_title), 20f, bold = true),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(tgButton(getString(R.string.tg_rebuild)) {
+            runTelegram {
+                val changed = TelegramService.rebuildFromHistory(this)
+                TelegramIndex.load(this)
+                runOnUiThread { if (tab == 2) showTab(2) }
+                "Índice reconstruido: $changed entradas nuevas o completadas."
+            }
+        })
+        column.addView(header)
+        column.addView(text(diagnosticText(), 13f, C.onVariant).apply {
+            setPadding(dp(16), 0, dp(16), dp(8))
+        })
+        val entries = TelegramIndex.entries
+        if (entries.isEmpty()) {
+            column.addView(text(
+                getString(R.string.tg_no_entries), 15f, C.onVariant
+            ).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(32), dp(48), dp(32), 0)
+            })
+            return column
+        }
+        val cols = columns("cloudColumns", 3)
+        val adapter = object : BaseAdapter() {
+            override fun getCount() = entries.size
+            override fun getItem(position: Int) = entries[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(
+                position: Int, convertView: View?, parent: ViewGroup
+            ): View {
+                val width = (parent.width - dp(16) - dp(4) * (cols - 1)) / cols
+                val cell = cloudCell(entries[position], width)
+                cell.layoutParams =
+                    android.widget.AbsListView.LayoutParams(width, width)
+                return cell
+            }
+        }
+        column.addView(GridView(this).apply {
+            numColumns = cols
+            horizontalSpacing = dp(4)
+            verticalSpacing = dp(4)
+            setPadding(dp(8), dp(4), dp(8), dp(110))
+            clipToPadding = false
+            this.adapter = adapter
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+        return column
+    }
+
+    private fun cloudCell(entry: TelegramEntry, width: Int): View {
+        val cell = FrameLayout(this).apply {
+            background = rounded(C.containerHighest, 14)
+            clipToOutline = true
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, dp(14).toFloat())
+                }
+            }
+            isClickable = true
+            setOnClickListener { openCloudEntry(entry) }
+        }
+        val image = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        cell.addView(image, match())
+        val preview = TelegramIndex.previewFile(this, entry)
+        if (preview != null) {
+            Executors.newSingleThreadExecutor().execute {
+                val bitmap = try {
+                    BitmapFactory.decodeFile(preview.absolutePath)
+                } catch (e: Exception) {
+                    null
+                }
+                runOnUiThread { if (bitmap != null) image.setImageBitmap(bitmap) }
+            }
+        } else {
+            cell.addView(ImageView(this).apply {
+                setImageResource(
+                    if (entry.encrypted) R.drawable.ic_lock else R.drawable.ic_cloud
+                )
+                setColorFilter(C.onVariant)
+            }, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER))
+        }
+        if (entry.isVideo) {
+            cell.addView(TextView(this).apply {
+                text = "▶"
+                textSize = 16f
+                setTextColor(Color.WHITE)
+                background = rounded(Color.BLACK, 8, alpha = 140)
+                setPadding(dp(6), dp(2), dp(6), dp(2))
+            }, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END
+            ).apply { setMargins(0, 0, dp(6), dp(6)) })
+        }
+        if (entry.encrypted) {
+            cell.addView(ImageView(this).apply {
+                setImageResource(R.drawable.ic_lock)
+                setColorFilter(Color.WHITE)
+            }, FrameLayout.LayoutParams(dp(16), dp(16), Gravity.BOTTOM or Gravity.START)
+                .apply { setMargins(dp(6), 0, 0, dp(6)) })
+        }
+        return cell
+    }
+
+    private fun openCloudEntry(entry: TelegramEntry) {
+        val progress = AlertDialog.Builder(this)
+            .setTitle(entry.name)
+            .setMessage(getString(R.string.tg_downloading))
+            .setCancelable(false)
+            .create()
+        progress.show()
+        Executors.newSingleThreadExecutor().execute {
+            try {
+                val file = TelegramService.downloadEntry(this, entry) { received, total ->
+                    runOnUiThread {
+                        progress.setMessage(
+                            getString(R.string.tg_downloading) + " " +
+                                formatSize(received) +
+                                if (total > 0) " / " + formatSize(total) else ""
+                        )
+                    }
+                }
+                runOnUiThread {
+                    progress.dismiss()
+                    startActivity(Intent(this, ViewerActivity::class.java).apply {
+                        putExtra(ViewerActivity.EXTRA_URI, android.net.Uri.fromFile(file).toString())
+                        putExtra(ViewerActivity.EXTRA_NAME, entry.name)
+                        putExtra(ViewerActivity.EXTRA_VIDEO, entry.isVideo)
+                        putExtra(ViewerActivity.EXTRA_SIZE, entry.size)
+                        putExtra(
+                            ViewerActivity.EXTRA_MIME,
+                            entry.mimeType ?: if (entry.isVideo) "video/*" else "image/*"
+                        )
+                    })
+                }
+            } catch (e: Exception) {
+                TelegramIndex.recordError(e.message ?: e.toString())
+                runOnUiThread {
+                    progress.dismiss()
+                    toast(e.message ?: e.toString())
+                }
+            }
+        }
+    }
+
 }

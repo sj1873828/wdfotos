@@ -19,11 +19,17 @@ Autor: Ángel
    y acciones flotantes, y Ajustes. Nube, Telegram y WebDAV se ven como en
    pho pero todavía no funcionan: llegan en las fases 2 y 3, y la app lo
    dice al tocarlos en vez de fingir.
-2. **Telegram con TDLib nativo**: inicio de sesión con la cuenta propia
-   (teléfono, código y 2FA), selector de destino con los 50 últimos primero,
-   subida cifrada con nombres opacos `.bin` sin texto en el pie, índice local
-   JSON unido a chat y mensaje con miniaturas en almacenamiento privado y
-   reconstrucción desde el historial del chat.
+2. **Telegram con TDLib nativo** (0.3.0): inicio de sesión con la cuenta
+   propia (teléfono, código y 2FA; api_id/api_hash/teléfono solo en el
+   almacén seguro del teléfono, cifrados con clave del Android Keystore),
+   selector de destino con los 50 últimos primero y «Ver todos» debajo,
+   subida cifrada WDF1 con nombres opacos `.bin` sin texto en el pie
+   (preview pequeña primero, original después, id definitivo y chat real
+   en el índice), bot como respaldo hasta 50 MB, índice local JSON con los
+   mismos campos que pho unido a chat y mensaje, previews en almacenamiento
+   privado, Nube → Telegram con diagnóstico (entradas, previews en el
+   dispositivo y último error), descarga con descifrado al tocar una
+   entrada y reconstrucción del índice desde el historial del chat.
 3. **WebDAV y cifrado compatible**: réplica del índice y las miniaturas en el
    servidor WebDAV y formato de cifrado `WDF1` idéntico al de la app Flutter
    (cabecera `WDF1`, sal de 16 bytes, nonce de 12 bytes, AES-256-GCM, clave
@@ -39,18 +45,26 @@ La APK debe ocupar muy poco. Decisiones desde el esqueleto:
 - Sin Compose y sin AndroidX: solo el framework de Android y Kotlin. La
   interfaz se construye con vistas del sistema, sin librerías de iconos,
   imágenes ni navegación.
-- Sin dependencias de terceros en esta fase. Cada dependencia futura tendrá
-  que justificar su tamaño.
+- Sin dependencias de terceros salvo TDLib (fase 2), que justifica su
+  tamaño: es el cliente oficial de Telegram. Se usa el AAR precompilado
+  `io.github.tdlib-android:core:0.1.6` (versión fijada, sha256 del AAR
+  `07457bd11b30a084af6ebda954a5d1dfb954dad8f24e9b3cf23e9a31ab57333a`),
+  solo `arm64-v8a` por abiFilters y con la librería nativa comprimida en
+  la APK (`useLegacyPackaging`), que se extrae al instalar. La alternativa
+  de pho (libtdjson de handy_tdlib_next) pesa 29 MB solo en arm64 frente a
+  los 20,7 MB de libtdjni, así que esta es la vía más pequeña. Aun así la
+  APK crece de unos 71 KB a varios MB: es el precio de llevar Telegram
+  dentro, y sigue muy por debajo de los 72 MB de la app Flutter.
 - Release minificada con R8 en modo completo y recorte de recursos.
 - Solo arquitectura `arm64-v8a` y recursos en español e inglés.
 - Icono vectorial adaptativo, sin PNG empaquetados y sin fuentes propias.
 - `allowBackup=false`, sin telemetría, sin analítica y sin informes de
   fallos. La app solo se conecta a lo que Ángel seleccione o abra.
 
-Tamaño de la APK 0.1.0: 36.062 bytes (unos 35 KB), compilación en verde
-(run 51151971743). La 0.2.0 añade la interfaz completa sin dependencias
-nuevas; su tamaño se anota en la nota de aplicaciones. Como referencia, la
-app Flutter actual ocupa unos 72 MB.
+Tamaño de la APK 0.1.0: 36.062 bytes (unos 35 KB); 0.2.0: 72.994 bytes
+(unos 71 KB). La 0.3.0 incorpora TDLib y su tamaño real se anota en la
+nota de aplicaciones tras compilar. Como referencia, la app Flutter
+actual ocupa unos 72 MB.
 
 ## Compilación
 
@@ -66,3 +80,7 @@ como descarga pública `apk-latest`. En local: JDK 17 y
   Inicio por secciones y modos de vista, Local/Nube/Sincronizar y Ajustes
   con el aspecto de la app Flutter; anclar y álbumes locales funcionan;
   Nube/Telegram/WebDAV aún sin función (fases 2 y 3).
+- 0.3.0: fase 2, Telegram con TDLib nativo. Login de cuenta propia,
+  destino (50 últimos / Ver todos), subida cifrada opaca sin texto, bot
+  de respaldo, índice y previews como en pho, Nube → Telegram con
+  diagnóstico, descarga descifrada y reconstrucción desde el historial.

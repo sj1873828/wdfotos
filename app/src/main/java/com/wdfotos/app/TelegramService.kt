@@ -1,0 +1,546 @@
+package com.wdfotos.app
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Build
+import android.util.Size
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+data class TelegramUploadResult(
+    var uploaded: Int = 0,
+    var skipped: Int = 0,
+    var failed: Int = 0,
+    val errors: MutableList<String> = mutableListOf()
+)
+
+// Subida a Telegram como en pho 1.0.9: cuenta cliente (TDLib, hasta
+// 2 GB) si la sesión está lista y, si no, Bot API (50 MB). Todo como
+// documento con nombre opaco <24 hex>.bin y sin texto en el pie, la
+// preview pequeña primero y el original después; cifrado WDF1 por
+// defecto y registro en el índice local unido a chat+mensaje con su
+// preview interna. Un fallo de preview nunca aborta la subida.
+object TelegramService {
+
+    private const val MAX_BOT_BYTES = 50L * 1024 * 1024
+    private val opaquePattern = Regex("^[0-9a-f]{24}\\.bin$")
+
+    private fun iso(epochSeconds: Long): String {
+        val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+        format.timeZone = TimeZone.getTimeZone("UTC")
+        return format.format(Date(epochSeconds * 1000))
+    }
+
+    private fun useClient(context: Context): Boolean {
+        if (!TelegramSettings.clientConfigured(context)) return false
+        return TdTelegram.ensureAuthorized(context)
+    }
+
+    fun uploadItems(
+        context: Context,
+        items: List<MediaItem>,
+        onlyNew: Boolean,
+        onProgress: (Int, Int, Int) -> Unit
+    ): TelegramUploadResult {
+        if (!TelegramSettings.configured(context)) {
+            throw Exception("Telegram no está configurado: Ajustes → Telegram.")
+        }
+        val encrypt = TelegramSettings.encryptByDefault(context)
+        val password = TelegramSettings.encryptionPassword(context)
+        if (encrypt && password.isEmpty()) {
+            throw Exception(
+                "Cifrado activado sin contraseña: pon la contraseña de cifrado " +
+                    "en Ajustes → Telegram. No se sube nada en claro."
+            )
+        }
+        TelegramIndex.load(context)
+        val client = useClient(context)
+        if (!client && !TelegramSettings.botConfigured(context)) {
+            throw Exception(
+                "Sesión de Telegram no iniciada: inicia sesión en Ajustes → Telegram."
+            )
+        }
+        val result = TelegramUploadResult()
+        var done = 0
+        for (item in items) {
+            try {
+                if (uploadOne(context, item, encrypt, password, onlyNew, client)) {
+                    result.uploaded++
+                } else {
+                    result.skipped++
+                }
+            } catch (e: Exception) {
+                result.failed++
+                result.errors.add("${item.name}: ${e.message}")
+                TelegramIndex.recordError("${item.name}: ${e.message}")
+            }
+            done++
+            onProgress(done, items.size, result.failed)
+        }
+        return result
+    }
+
+    private fun uploadOne(
+        context: Context,
+        item: MediaItem,
+        encrypt: Boolean,
+        password: String,
+        skipIfKnown: Boolean,
+        client: Boolean
+    ): Boolean {
+        // Archivo verificado fresco por su identificador: se copia desde
+        // el URI de MediaStore y se compara el tamaño con el declarado;
+        // si no coincide se falla en visible, nunca se sube otro.
+        val date = iso(item.dateAdded)
+        val fingerprint = "${item.name}|$date|${item.sizeBytes}"
+        if (skipIfKnown && TelegramIndex.containsFingerprint(fingerprint)) return false
+        val maxBytes = if (client) TdTelegram.MAX_FILE_BYTES else MAX_BOT_BYTES
+        if (item.sizeBytes > maxBytes) {
+            throw Exception("archivo mayor de ${if (client) "2 GB" else "50 MB (bot)"}")
+        }
+        val cacheDir = File(context.cacheDir, "telegram_upload").apply { mkdirs() }
+        val remoteName = TelegramSettings.opaqueName()
+        val previewRemoteName = TelegramSettings.opaqueName()
+        val originalFile = File(cacheDir, remoteName)
+        val previewFile = File(cacheDir, previewRemoteName)
+        var previewSent: TelegramSent? = null
+        var previewJpeg: ByteArray? = null
+        try {
+            // 1) Preview pequeña desde el archivo verificado.
+            previewJpeg = makePreview(context, item)
+            if (previewJpeg != null) {
+                val payload = if (encrypt) {
+                    WdfCrypto.encryptBytes(previewJpeg, password)
+                } else {
+                    previewJpeg
+                }
+                try {
+                    previewSent = sendPayload(
+                        context, client, payload, previewFile, previewRemoteName
+                    )
+                } catch (e: Exception) {
+                    TelegramIndex.recordError(
+                        "Preview de «${item.name}» no subida: ${e.message}"
+                    )
+                    previewSent = null
+                }
+            }
+            // 2) Original como documento opaco, cifrado por trozos.
+            val input = context.contentResolver.openInputStream(item.uri)
+                ?: throw Exception("archivo local no disponible")
+            var copied = 0L
+            input.use { stream ->
+                originalFile.outputStream().use { out ->
+                    if (encrypt) {
+                        // Se cuenta lo leído envolviendo el flujo.
+                        val counting = CountingInputStream(stream) { copied += it }
+                        WdfCrypto.encryptStream(counting, out, password)
+                    } else {
+                        val buffer = ByteArray(256 * 1024)
+                        while (true) {
+                            val n = stream.read(buffer)
+                            if (n < 0) break
+                            out.write(buffer, 0, n)
+                            copied += n
+                        }
+                    }
+                }
+            }
+            if (item.sizeBytes > 0 && copied != item.sizeBytes) {
+                throw Exception(
+                    "el archivo leído ($copied bytes) no coincide con el " +
+                        "seleccionado (${item.sizeBytes} bytes); no se sube"
+                )
+            }
+            if (originalFile.length() > maxBytes) {
+                throw Exception("archivo mayor de ${if (client) "2 GB" else "50 MB (bot)"}")
+            }
+            val sent = if (client) {
+                TdTelegram.sendDocument(
+                    context, originalFile,
+                    TelegramSettings.targetChatId(context),
+                    TelegramSettings.topicId(context)
+                )
+            } else {
+                botSendDocument(context, originalFile, remoteName)
+            }
+            // 3) Registro en el índice aunque la preview fallara.
+            val chatId = if (client) sent.chatId else null
+            val thumbFile = if (previewJpeg != null && chatId != null) {
+                try {
+                    TelegramIndex.savePreview(context, chatId, sent.messageId, previewJpeg)
+                } catch (e: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
+            TelegramIndex.upsert(
+                context,
+                TelegramEntry(
+                    key = "${TelegramSettings.deviceId(context)}:${item.id}",
+                    localId = item.id.toString(),
+                    name = item.name,
+                    date = date,
+                    uploadedAt = iso(System.currentTimeMillis() / 1000),
+                    deviceId = TelegramSettings.deviceId(context),
+                    deviceName = TelegramSettings.deviceName(),
+                    encrypted = encrypt,
+                    topicId = TelegramSettings.topicId(context),
+                    size = item.sizeBytes,
+                    mimeType = item.mimeType,
+                    originalMessageId = sent.messageId,
+                    originalFileId = sent.fileId,
+                    originalFileUniqueId = sent.fileUniqueId,
+                    previewMessageId = previewSent?.messageId,
+                    previewFileId = previewSent?.fileId,
+                    remoteName = remoteName,
+                    chatId = chatId,
+                    chatTitle = TelegramSettings.targetChatTitle(context)
+                        .takeIf { it.isNotEmpty() },
+                    thumbFile = thumbFile,
+                    viaClient = client
+                )
+            )
+            return true
+        } finally {
+            originalFile.delete()
+            previewFile.delete()
+        }
+    }
+
+    private class CountingInputStream(
+        private val inner: java.io.InputStream,
+        private val onRead: (Int) -> Unit
+    ) : java.io.InputStream() {
+        override fun read(): Int {
+            val value = inner.read()
+            if (value >= 0) onRead(1)
+            return value
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            val n = inner.read(buffer, offset, length)
+            if (n > 0) onRead(n)
+            return n
+        }
+    }
+
+    private fun sendPayload(
+        context: Context,
+        client: Boolean,
+        payload: ByteArray,
+        tmpFile: File,
+        remoteName: String
+    ): TelegramSent {
+        tmpFile.writeBytes(payload)
+        return if (client) {
+            TdTelegram.sendDocument(
+                context, tmpFile,
+                TelegramSettings.targetChatId(context),
+                TelegramSettings.topicId(context)
+            )
+        } else {
+            botSendDocument(context, tmpFile, remoteName)
+        }
+    }
+
+    // Preview JPEG pequeña (320 px) del propio archivo seleccionado.
+    private fun makePreview(context: Context, item: MediaItem): ByteArray? {
+        return try {
+            val bitmap = if (Build.VERSION.SDK_INT >= 29) {
+                context.contentResolver.loadThumbnail(item.uri, Size(320, 320), null)
+            } else {
+                Thumbnails.decodeSampled(context, item.uri, 320)
+            } ?: return null
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)
+            out.toByteArray().takeIf { it.isNotEmpty() }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    // Bot API: sendDocument multipart, sin caption, nombre opaco.
+    private fun botSendDocument(
+        context: Context, file: File, remoteName: String
+    ): TelegramSent {
+        val token = TelegramSettings.botToken(context)
+        val boundary = "wdFotos" + System.currentTimeMillis()
+        val url = URL("https://api.telegram.org/bot$token/sendDocument")
+        val connection = url.openConnection() as HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.connectTimeout = 30_000
+        connection.readTimeout = 5 * 60_000
+        connection.setRequestProperty(
+            "Content-Type", "multipart/form-data; boundary=$boundary"
+        )
+        connection.outputStream.use { out ->
+            fun field(name: String, value: String) {
+                out.write(
+                    "--$boundary\r\nContent-Disposition: form-data; " +
+                        "name=\"$name\"\r\n\r\n$value\r\n".toByteArray()
+                )
+            }
+            field("chat_id", TelegramSettings.botChatId(context))
+            TelegramSettings.topicId(context)?.let { field("message_thread_id", it.toString()) }
+            out.write(
+                "--$boundary\r\nContent-Disposition: form-data; name=\"document\"; " +
+                    "filename=\"$remoteName\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+                    .toByteArray()
+            )
+            file.inputStream().use { it.copyTo(out) }
+            out.write("\r\n--$boundary--\r\n".toByteArray())
+        }
+        val body = try {
+            connection.inputStream.bufferedReader().readText()
+        } catch (e: Exception) {
+            connection.errorStream?.bufferedReader()?.readText() ?: throw e
+        }
+        val json = JSONObject(body)
+        if (!json.optBoolean("ok")) {
+            throw Exception("Telegram (bot): ${json.optString("description", body)}")
+        }
+        val result = json.optJSONObject("result")
+        val document = result?.optJSONObject("document")
+        return TelegramSent(
+            messageId = result?.optLong("message_id") ?: 0L,
+            chatId = 0L,
+            fileId = document?.optString("file_id")?.takeIf { it.isNotEmpty() },
+            fileUniqueId = document?.optString("file_unique_id")?.takeIf { it.isNotEmpty() }
+        )
+    }
+
+    fun testBot(context: Context): String {
+        val token = TelegramSettings.botToken(context)
+        val url = URL("https://api.telegram.org/bot$token/getMe")
+        val connection = url.openConnection() as HttpURLConnection
+        connection.connectTimeout = 30_000
+        connection.readTimeout = 30_000
+        val body = connection.inputStream.bufferedReader().readText()
+        val json = JSONObject(body)
+        if (!json.optBoolean("ok")) {
+            throw Exception("Telegram (bot): ${json.optString("description", body)}")
+        }
+        val result = json.optJSONObject("result")
+        return result?.optString("username")?.takeIf { it.isNotEmpty() }
+            ?: result?.optString("first_name") ?: ""
+    }
+
+    // Descarga el original de una entrada y lo descifra si lleva WDF1.
+    // Devuelve un archivo en caché listo para el visor.
+    fun downloadEntry(
+        context: Context,
+        entry: TelegramEntry,
+        onProgress: (Long, Long) -> Unit
+    ): File {
+        if (!useClient(context)) {
+            throw Exception("Sesión de Telegram no iniciada: Ajustes → Telegram.")
+        }
+        val messageId = entry.originalMessageId
+            ?: throw Exception("La entrada no tiene mensaje de Telegram.")
+        // Entradas del bot: su message_id es de la Bot API; en TDLib va
+        // desplazado <<20.
+        val tdMessageId = if (entry.viaClient == false) messageId shl 20 else messageId
+        val path = TdTelegram.downloadMessageFile(
+            entry.chatId ?: 0L, tdMessageId, onProgress
+        )
+        val downloaded = File(path)
+        val outDir = File(context.cacheDir, "telegram_open").apply { mkdirs() }
+        val safeName = entry.name.ifEmpty { "telegram.bin" }
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val outFile = File(outDir, safeName)
+        if (WdfCrypto.isWdf1(WdfCrypto.head(downloaded))) {
+            val password = TelegramSettings.encryptionPassword(context)
+            if (password.isEmpty()) {
+                throw Exception("Archivo cifrado sin contraseña en Ajustes → Telegram.")
+            }
+            downloaded.inputStream().use { input ->
+                outFile.outputStream().use { out ->
+                    WdfCrypto.decryptStream(input, out, password)
+                }
+            }
+        } else {
+            downloaded.inputStream().use { input ->
+                outFile.outputStream().use { out -> input.copyTo(out) }
+            }
+        }
+        return outFile
+    }
+
+    // Reconstruye índice y previews desde el historial del chat destino
+    // (y Mensajes guardados): lo subido se reconoce por su nombre opaco
+    // y la preview es el mensaje pequeño inmediatamente anterior.
+    fun rebuildFromHistory(context: Context): Int {
+        if (!TelegramSettings.clientConfigured(context)) {
+            TelegramIndex.recordError(
+                "Sin cuenta de Telegram configurada: no se puede reconstruir " +
+                    "el índice desde el historial."
+            )
+            return 0
+        }
+        if (!useClient(context)) {
+            TelegramIndex.recordError(
+                "Sesión de Telegram no iniciada: inicia sesión en " +
+                    "Ajustes → Telegram para ver las previews."
+            )
+            return 0
+        }
+        TelegramIndex.load(context)
+        val chats = linkedSetOf<Long>()
+        val target = TelegramSettings.targetChatId(context)
+        if (target != 0L) chats.add(target)
+        TelegramSettings.botChatId(context).toLongOrNull()?.let {
+            if (it != 0L) chats.add(it)
+        }
+        TelegramIndex.entries.forEach { entry ->
+            entry.chatId?.let { if (it != 0L) chats.add(it) }
+        }
+        try {
+            chats.add(TdTelegram.savedMessagesChatId())
+        } catch (e: Exception) {
+        }
+        var changed = 0
+        for (chatId in chats) {
+            val all = mutableListOf<TelegramHistoryMessage>()
+            val seen = mutableSetOf<Long>()
+            var from = 0L
+            for (page in 0 until 5) {
+                val batch = TdTelegram.chatHistoryDocuments(chatId, from, 100)
+                val fresh = batch.filter { seen.add(it.messageId) }
+                if (fresh.isEmpty()) break
+                all.addAll(fresh)
+                from = batch.last().messageId
+                if (batch.size < 100) break
+            }
+            val candidates = all
+                .filter { it.isPhoto || opaquePattern.matches(it.fileName) }
+                .sortedBy { it.messageId }
+            var i = 0
+            while (i < candidates.size) {
+                val msg = candidates[i]
+                val next = candidates.getOrNull(i + 1)
+                val small = msg.isPhoto ||
+                    (msg.fileSize in 1..256 * 1024)
+                var preview: TelegramHistoryMessage? = null
+                val original: TelegramHistoryMessage
+                if (small && next != null && !next.isPhoto &&
+                    next.fileSize > msg.fileSize &&
+                    kotlin.math.abs(next.date - msg.date) <= 600
+                ) {
+                    preview = msg
+                    original = next
+                    i += 2
+                } else if (small && next == null) {
+                    i++
+                    continue
+                } else {
+                    original = msg
+                    i++
+                }
+                val existing = TelegramIndex.entries.firstOrNull { entry ->
+                    entry.chatId == chatId && entry.originalMessageId != null &&
+                        (entry.originalMessageId == original.messageId ||
+                            (entry.originalMessageId shl 20) == original.messageId)
+                }
+                var encrypted = existing?.encrypted
+                    ?: TelegramSettings.encryptByDefault(context)
+                var thumbFile: String? = null
+                val hasThumb = existing != null &&
+                    TelegramIndex.previewFile(context, existing) != null
+                if (preview != null && !hasThumb) {
+                    try {
+                        val path = TdTelegram.downloadMessageFile(
+                            chatId, preview.messageId
+                        )
+                        var bytes = File(path).readBytes()
+                        encrypted = WdfCrypto.isWdf1(bytes)
+                        if (encrypted) {
+                            val password = TelegramSettings.encryptionPassword(context)
+                            if (password.isEmpty()) {
+                                TelegramIndex.recordError(
+                                    "Preview cifrada sin contraseña de cifrado " +
+                                        "en ajustes: no se puede mostrar."
+                                )
+                                bytes = ByteArray(0)
+                            } else {
+                                bytes = WdfCrypto.decryptBytes(bytes, password)
+                            }
+                        }
+                        val normalized = normalizeThumb(bytes)
+                        if (normalized != null) {
+                            thumbFile = TelegramIndex.savePreview(
+                                context, chatId, original.messageId, normalized
+                            )
+                        }
+                    } catch (e: Exception) {
+                        TelegramIndex.recordError(
+                            "No se pudo recuperar la preview del mensaje " +
+                                "#${original.messageId}: ${e.message}"
+                        )
+                    }
+                }
+                val whenSeconds = if (original.date > 0) {
+                    original.date.toLong()
+                } else {
+                    System.currentTimeMillis() / 1000
+                }
+                val plainSize = if (encrypted && original.fileSize > 48) {
+                    original.fileSize - 48
+                } else {
+                    original.fileSize
+                }
+                val entry = TelegramEntry(
+                    key = existing?.key ?: "tg:$chatId:${original.messageId}",
+                    localId = existing?.localId ?: "",
+                    name = existing?.name
+                        ?: "Telegram ${iso(whenSeconds).substring(0, 10)}",
+                    date = existing?.date ?: iso(whenSeconds),
+                    uploadedAt = iso(whenSeconds),
+                    deviceId = existing?.deviceId ?: "telegram",
+                    deviceName = existing?.deviceName ?: "Telegram",
+                    encrypted = encrypted,
+                    topicId = existing?.topicId,
+                    size = plainSize,
+                    mimeType = original.mimeType
+                        .takeIf { it.isNotEmpty() && it != "application/octet-stream" }
+                        ?: existing?.mimeType,
+                    originalMessageId = original.messageId,
+                    originalFileId = existing?.originalFileId,
+                    originalFileUniqueId = existing?.originalFileUniqueId,
+                    previewMessageId = preview?.messageId,
+                    previewFileId = existing?.previewFileId,
+                    remoteName = original.fileName,
+                    chatId = chatId,
+                    chatTitle = if (chatId == target) {
+                        TelegramSettings.targetChatTitle(context).takeIf { it.isNotEmpty() }
+                    } else {
+                        existing?.chatTitle
+                    },
+                    thumbFile = thumbFile,
+                    viaClient = true
+                )
+                if (TelegramIndex.upsertReconstructed(context, entry)) changed++
+            }
+        }
+        if (changed > 0) TelegramIndex.lastError = ""
+        return changed
+    }
+
+    private fun normalizeThumb(bytes: ByteArray): ByteArray? {
+        if (bytes.isEmpty()) return null
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 80, out)
+        return out.toByteArray().takeIf { it.isNotEmpty() }
+    }
+}

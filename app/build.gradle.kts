@@ -10,8 +10,8 @@ android {
     applicationId = "com.wdfotos.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 2
-    versionName = "0.2.0"
+    versionCode = 3
+    versionName = "0.3.0"
 
     ndk { abiFilters += "arm64-v8a" }
     resourceConfigurations += listOf("es", "en")
@@ -55,8 +55,23 @@ android {
     checkReleaseBuilds = false
   }
 
+  // TDLib nativo solo arm64: la .so va comprimida en la APK y se
+  // extrae al instalar (useLegacyPackaging), que es lo que más reduce
+  // el tamaño de descarga frente a dejarla sin comprimir.
+  packaging {
+    jniLibs {
+      useLegacyPackaging = true
+    }
+  }
+
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
   }
+}
+
+dependencies {
+  // TDLib precompilado (libtdjni arm64-v8a + clases Java). Versión
+  // fijada; el resto de ABIs del AAR quedan fuera por abiFilters.
+  implementation("io.github.tdlib-android:core:0.1.6")
 }
