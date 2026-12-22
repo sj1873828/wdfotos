@@ -19,7 +19,8 @@ data class MediaItem(
     val dateAdded: Long,
     val sizeBytes: Long,
     val durationMs: Long,
-    val mimeType: String
+    val mimeType: String,
+    val bucket: String = ""
 )
 
 object MediaRepository {
@@ -32,7 +33,8 @@ object MediaRepository {
             MediaStore.Files.FileColumns.MEDIA_TYPE,
             MediaStore.Files.FileColumns.DATE_ADDED,
             MediaStore.Files.FileColumns.SIZE,
-            MediaStore.Files.FileColumns.MIME_TYPE
+            MediaStore.Files.FileColumns.MIME_TYPE,
+            "bucket_display_name"
         )
         if (Build.VERSION.SDK_INT >= 29) {
             projection.add(MediaStore.MediaColumns.DURATION)
@@ -54,6 +56,7 @@ object MediaRepository {
             val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATE_ADDED)
             val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.SIZE)
             val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MIME_TYPE)
+            val bucketCol = cursor.getColumnIndex("bucket_display_name")
             val durationCol = if (Build.VERSION.SDK_INT >= 29) {
                 cursor.getColumnIndex(MediaStore.MediaColumns.DURATION)
             } else {
@@ -77,7 +80,8 @@ object MediaRepository {
                         dateAdded = cursor.getLong(dateCol),
                         sizeBytes = cursor.getLong(sizeCol),
                         durationMs = if (durationCol >= 0) cursor.getLong(durationCol) else 0L,
-                        mimeType = cursor.getString(mimeCol) ?: if (isVideo) "video/*" else "image/*"
+                        mimeType = cursor.getString(mimeCol) ?: if (isVideo) "video/*" else "image/*",
+                        bucket = if (bucketCol >= 0) cursor.getString(bucketCol) ?: "" else ""
                     )
                 )
             }

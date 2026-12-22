@@ -10,9 +10,15 @@ Autor: Ángel
 
 ## Plan de fases
 
-1. **Galería local con MediaStore** (esta versión, 0.1.0): fotos y vídeos del
-   dispositivo, miniaturas con caché, filtros Todos/Fotos/Vídeos y visor
-   básico de imagen y vídeo con compartir.
+1. **Galería local con MediaStore** (0.1.0 esqueleto; 0.2.0 paridad visual):
+   las cuatro pestañas de la app Flutter (Inicio, Local, Nube, Sincronizar)
+   con su barra inferior flotante en píldora, tema oscuro turquesa, logo
+   wdFotos, Inicio por secciones (Recuerdos, Ancladas, Álbumes, Hoy, Esta
+   semana, Reciente) con modos secciones/cuadrícula/mosaico/calendario,
+   Local y Nube con sus menús de tres puntos, Sincronizar con sus botones
+   y acciones flotantes, y Ajustes. Nube, Telegram y WebDAV se ven como en
+   pho pero todavía no funcionan: llegan en las fases 2 y 3, y la app lo
+   dice al tocarlos en vez de fingir.
 2. **Telegram con TDLib nativo**: inicio de sesión con la cuenta propia
    (teléfono, código y 2FA), selector de destino con los 50 últimos primero,
    subida cifrada con nombres opacos `.bin` sin texto en el pie, índice local
@@ -41,9 +47,10 @@ La APK debe ocupar muy poco. Decisiones desde el esqueleto:
 - `allowBackup=false`, sin telemetría, sin analítica y sin informes de
   fallos. La app solo se conecta a lo que Ángel seleccione o abra.
 
-Tamaño de la APK 0.1.0: pendiente de la primera compilación en verde; se
-anotará aquí y se vigilará en cada fase. Como referencia, la app Flutter
-actual ocupa unos 72 MB.
+Tamaño de la APK 0.1.0: 36.062 bytes (unos 35 KB), compilación en verde
+(run 51151971743). La 0.2.0 añade la interfaz completa sin dependencias
+nuevas; su tamaño se anota en la nota de aplicaciones. Como referencia, la
+app Flutter actual ocupa unos 72 MB.
 
 ## Compilación
 
@@ -55,3 +62,7 @@ como descarga pública `apk-latest`. En local: JDK 17 y
 
 - 0.1.0: esqueleto Kotlin con galería local MediaStore, miniaturas, filtros
   y visor básico. Fase 1 del plan.
+- 0.2.0: paridad visual con pho 1.0.9. Cuatro pestañas con barra flotante,
+  Inicio por secciones y modos de vista, Local/Nube/Sincronizar y Ajustes
+  con el aspecto de la app Flutter; anclar y álbumes locales funcionan;
+  Nube/Telegram/WebDAV aún sin función (fases 2 y 3).
