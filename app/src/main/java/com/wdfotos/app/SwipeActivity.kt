@@ -72,6 +72,7 @@ class SwipeActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        C.load(this)
         cloud = intent.getBooleanExtra(EXTRA_CLOUD, false)
         webdav = intent.getBooleanExtra(EXTRA_WEBDAV, false)
         val root = LinearLayout(this).apply {

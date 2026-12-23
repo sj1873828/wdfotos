@@ -200,6 +200,17 @@ como descarga pública `apk-latest`. En local: JDK 17 y
   comprueba que el archivo descargado existe, se borra la copia local
   caducada y se vuelve a descargar, el visor decodifica el archivo
   local directamente y los errores ya no muestran rutas internas.
+- 0.7.3: vídeo de Telegram que el índice trataba como imagen
+  (sin MIME ni extensión, p. ej. reconstruido) ya se detecta por
+  cabecera WDF2 y por magic bytes tras descifrar, se corrige el
+  índice y se reproduce; imagen sigue abriendo. Menú de Nube con
+  «Rescanear nube» bajo «Swipe para borrar»: reconstruye/relísta,
+  crea previews de imágenes y archivos ligeros con progreso y no
+  descarga vídeos grandes enteros para su preview. Streaming WDF2
+  por bloques de 1 MiB con seek adelante/atrás. Ajustes con
+  Acerca de accesible sobre la píldora, modo Android TV funcional
+  (leanback, D-pad/foco, layout grande), tema claro/oscuro/sistema
+  y color de acento persistentes.
 - 0.7.2: firma temporal de la APK, como antes. Se deshizo el paso
   de firma estable: Actions firma cada compilación con la clave debug
   temporal de su servidor, sin secretos de firma. Al cambiar la firma

@@ -10,6 +10,7 @@ import android.graphics.PointF
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
@@ -109,6 +110,7 @@ class ViewerActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        C.load(this)
         index = startIndex.coerceIn(0, max(0, currentPages().size - 1))
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         pageHost = FrameLayout(this)
@@ -234,6 +236,25 @@ class ViewerActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT, sideGravity
             )
         }
+
+    // D-pad Android TV: izquierda/derecha página, centro
+    // reproducir/pausar, atrás salir (lo hace el sistema).
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        return when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> { move(-1); true }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { move(1); true }
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                videoView?.let {
+                    if (it.isPlaying) it.pause() else it.start()
+                } ?: toggleHeader()
+                true
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> { videoView?.start(); true }
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> { videoView?.pause(); true }
+            else -> super.onKeyDown(keyCode, event)
+        }
+    }
 
     private fun move(delta: Int) {
         val list = currentPages()
@@ -393,8 +414,18 @@ class ViewerActivity : Activity() {
         startActivity(Intent.createChooser(send, getString(R.string.share)))
     }
 
+    // Vídeo aunque el índice dijera imagen: URI de streaming WDF2,
+    // MIME de vídeo o extensión de vídeo del archivo descargado.
+    private fun effectiveVideo(page: ViewerPage, uri: Uri): Boolean {
+        if (page.isVideo) return true
+        if (WdfStreamServer.isStreamUri(uri.toString())) return true
+        if (page.mime.startsWith("video/")) return true
+        val ext = (uri.path ?: "").substringAfterLast('.', "").lowercase()
+        return ext in setOf("mp4", "mov", "mkv", "webm", "avi", "m4v", "3gp")
+    }
+
     private fun showMedia(page: ViewerPage, uri: Uri, token: Int) {
-        if (page.isVideo) {
+        if (effectiveVideo(page, uri)) {
             val video = VideoView(this).apply {
                 setVideoURI(uri)
                 val controller = MediaController(this@ViewerActivity)

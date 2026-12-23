@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">wdFotos</string>
-    <string name="version_label">Versión 0.7.1 · Kotlin</string>
+    <string name="version_label">Versión 0.7.3 · Kotlin</string>
     <string name="tab_home">Inicio</string>
     <string name="tab_local">Local</string>
     <string name="tab_cloud">Nube</string>
@@ -207,4 +207,16 @@
     <string name="auto_sync_never">todavía ninguna</string>
     <string name="auto_sync_desc">Sube las fotos nuevas a la nube seleccionada en segundo plano, sin abrir la app. Sin librerías: trabajo programado de Android.</string>
     <string name="hours">%1$d h</string>
+    <string name="view_mode_tv">Android TV</string>
+    <string name="theme_light">Claro</string>
+    <string name="theme_system">Sistema</string>
+    <string name="accent_blue">Azul</string>
+    <string name="accent_violet">Violeta</string>
+    <string name="accent_orange">Naranja</string>
+    <string name="accent_pink">Rosa</string>
+    <string name="accent_green">Verde</string>
+    <string name="rescan_cloud">Rescanear nube</string>
+    <string name="rescan_working">Rescaneando…</string>
+    <string name="rescan_progress">Rescaneando %1$d de %2$d</string>
+    <string name="rescan_webdav_done">Rescaneado: %1$d archivos, %2$d previews creadas, %3$d vídeos grandes omitidos sin descargar enteros, %4$d fallos.</string>
 </resources>

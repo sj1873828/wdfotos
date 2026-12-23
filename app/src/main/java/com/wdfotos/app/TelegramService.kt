@@ -428,13 +428,19 @@ object TelegramService {
             val current = TelegramIndex.entries.firstOrNull { it.key == entry.key }
                 ?: return
             val streaming = format == "WDF2"
-            if (current.format != format || current.streaming != streaming) {
+            val mime = if (format == "WDF2" &&
+                !(current.mimeType ?: "").startsWith("video/")
+            ) "video/mp4" else current.mimeType
+            if (current.format != format || current.streaming != streaming ||
+                current.mimeType != mime
+            ) {
                 TelegramIndex.upsert(
                     context,
                     current.copy(
                         encrypted = format != null || current.encrypted,
                         format = format,
-                        streaming = streaming
+                        streaming = streaming,
+                        mimeType = mime
                     )
                 )
             }
@@ -511,8 +517,10 @@ object TelegramService {
     // WDF1 o sin cifrar: se descarga entero como hasta ahora). La
     // detección es por cabecera aunque el índice no lo sepa.
     fun openVideoStream(context: Context, entry: TelegramEntry): String? {
-        if (!entry.isVideo) return null
-        if (entry.format == "WDF1") return null
+        // No fiarse de isVideo: entradas reconstruidas pueden venir
+        // sin MIME ni extensión y ser vídeo. La cabecera WDF2 manda;
+        // una imagen WDF1 devuelve null y se abre como imagen.
+        if (entry.format == "WDF1" && entry.isVideo) return null
         if (!entry.encrypted && entry.format != "WDF2") return null
         val password = TelegramSettings.encryptionPassword(context)
         if (password.isEmpty()) {
@@ -546,6 +554,63 @@ object TelegramService {
         return WdfStreamServer.start(
             handle, header, password, entry.mimeType ?: "video/mp4"
         )
+    }
+
+    data class DetectedMedia(val isVideo: Boolean, val mime: String, val ext: String)
+
+    // Tipo real por magic bytes del archivo ya descifrado, sin
+    // depender del índice (nombre .bin, MIME ausente o erróneo).
+    fun detectMedia(file: File): DetectedMedia? {
+        val head = ByteArray(32)
+        val n = try {
+            file.inputStream().use { it.read(head) }
+        } catch (e: Exception) { 0 }
+        if (n < 4) return null
+        fun ascii(from: Int, len: Int) =
+            String(head, from, minOf(len, maxOf(0, n - from)), Charsets.US_ASCII)
+        fun bytes(vararg values: Int) =
+            values.indices.all { head[it] == values[it].toByte() }
+        return when {
+            n >= 12 && ascii(4, 4) == "ftyp" -> {
+                val brand = ascii(8, 4).lowercase()
+                when {
+                    brand.startsWith("heic") || brand.startsWith("heix") ||
+                        brand.startsWith("mif1") || brand.startsWith("heim") ->
+                        DetectedMedia(false, "image/heic", "heic")
+                    brand.startsWith("avif") ->
+                        DetectedMedia(false, "image/avif", "avif")
+                    brand.startsWith("qt") ->
+                        DetectedMedia(true, "video/quicktime", "mov")
+                    brand.startsWith("3gp") ->
+                        DetectedMedia(true, "video/3gpp", "3gp")
+                    else -> DetectedMedia(true, "video/mp4", "mp4")
+                }
+            }
+            bytes(0x1A, 0x45, 0xDF, 0xA3) ->
+                DetectedMedia(true, "video/x-matroska", "mkv")
+            ascii(0, 4) == "RIFF" && ascii(8, 4) == "AVI " ->
+                DetectedMedia(true, "video/x-msvideo", "avi")
+            ascii(0, 4) == "RIFF" && ascii(8, 4) == "WEBP" ->
+                DetectedMedia(false, "image/webp", "webp")
+            bytes(0xFF, 0xD8, 0xFF) -> DetectedMedia(false, "image/jpeg", "jpg")
+            bytes(0x89, 0x50, 0x4E, 0x47) -> DetectedMedia(false, "image/png", "png")
+            ascii(0, 4) == "GIF8" -> DetectedMedia(false, "image/gif", "gif")
+            ascii(0, 2) == "BM" -> DetectedMedia(false, "image/bmp", "bmp")
+            else -> null
+        }
+    }
+
+    private fun rememberDetected(
+        context: Context, entry: TelegramEntry, detected: DetectedMedia
+    ) {
+        try {
+            TelegramIndex.load(context)
+            val current = TelegramIndex.entries.firstOrNull { it.key == entry.key }
+                ?: return
+            if (current.mimeType != detected.mime) {
+                TelegramIndex.upsert(context, current.copy(mimeType = detected.mime))
+            }
+        } catch (e: Exception) { }
     }
 
     // Descarga entera el original de una entrada y lo descifra si
@@ -632,13 +697,31 @@ object TelegramService {
         if (!outFile.isFile || outFile.length() == 0L) {
             throw Exception("Telegram: no se pudo preparar el archivo para abrirlo.")
         }
+        // Tipo real por contenido: si el índice decía imagen pero
+        // es vídeo (o al revés), manda el archivo descifrado, se
+        // renombra con su extensión y el índice queda corregido.
+        val detected = detectMedia(outFile)
+        var openFile = outFile
+        if (detected != null) {
+            rememberDetected(context, entry, detected)
+            if (!openFile.name.lowercase().endsWith("." + detected.ext)) {
+                val renamed = File(
+                    outDir,
+                    openFile.name.substringBeforeLast('.', openFile.name) +
+                        "." + detected.ext
+                )
+                if (renamed.exists()) renamed.delete()
+                if (openFile.renameTo(renamed)) openFile = renamed
+            }
+        }
+        val actualIsVideo = detected?.isVideo ?: entry.isVideo
         // Lo abierto tiene que ser de verdad una imagen o un vídeo:
         // si no decodifica, error claro con diagnóstico en el índice
         // en vez de un visor en negro con mensaje genérico.
-        val looksValid = if (entry.isVideo) {
+        val looksValid = if (actualIsVideo) {
             val retriever = MediaMetadataRetriever()
             try {
-                retriever.setDataSource(outFile.absolutePath)
+                retriever.setDataSource(openFile.absolutePath)
                 retriever.extractMetadata(
                     MediaMetadataRetriever.METADATA_KEY_DURATION
                 ) != null
@@ -651,21 +734,21 @@ object TelegramService {
             val bounds = BitmapFactory.Options().apply {
                 inJustDecodeBounds = true
             }
-            BitmapFactory.decodeFile(outFile.absolutePath, bounds)
+            BitmapFactory.decodeFile(openFile.absolutePath, bounds)
             bounds.outWidth > 0 && bounds.outHeight > 0
         }
         if (!looksValid) {
             TelegramIndex.recordError(
                 "«${entry.name}» descargado (${downloaded.length()} bytes, " +
                     "cifrado=${WdfCrypto.isEncrypted(head)}) pero el " +
-                    "resultado (${outFile.length()} bytes) no es " +
-                    "${if (entry.isVideo) "un vídeo" else "una imagen"} " +
+                    "resultado (${openFile.length()} bytes) no es " +
+                    "${if (actualIsVideo) "un vídeo" else "una imagen"} " +
                     "válido; chat ${resolved.chatId}, " +
                     "mensaje ${resolved.messageId}"
             )
             throw Exception(
                 "El archivo de Telegram se descargó pero no es " +
-                    "${if (entry.isVideo) "un vídeo" else "una imagen"} " +
+                    "${if (actualIsVideo) "un vídeo" else "una imagen"} " +
                     "válido. Detalle en Ajustes → Telegram."
             )
         }
@@ -673,8 +756,10 @@ object TelegramService {
         // archivo ya descargado/descifrado y queda guardada en la app
         // (índice + telegram_previews), para que la rejilla de Nube la
         // muestre al volver. Un fallo aquí nunca impide abrirlo.
-        ensurePreviewFromDownloaded(context, entry, outFile)
-        return outFile
+        val corrected = TelegramIndex.entries.firstOrNull { it.key == entry.key }
+            ?: entry.copy(mimeType = detected?.mime ?: entry.mimeType)
+        ensurePreviewFromDownloaded(context, corrected, openFile)
+        return openFile
     }
 
 
@@ -736,6 +821,78 @@ object TelegramService {
             (bitmap.height * factor).toInt().coerceAtLeast(1),
             true
         )
+    }
+
+    // Rescanear nube Telegram: reconstruye desde historial y crea
+    // previews que falten. Imágenes y archivos ligeros se descargan;
+    // vídeos grandes NO se descargan enteros para la preview (solo
+    // su preview pequeña si existe en el historial), se cuentan
+    // como omitidos para avisar en pantalla.
+    fun rescanCloud(
+        context: Context,
+        onProgress: (Int, Int, String) -> Unit
+    ): String {
+        onProgress(0, 0, "Leyendo historial de Telegram…")
+        val changed = rebuildFromHistory(context)
+        TelegramIndex.load(context)
+        val missing = TelegramIndex.entries.filter {
+            TelegramIndex.previewFile(context, it) == null
+        }
+        var created = 0
+        var skippedLarge = 0
+        var failed = 0
+        missing.forEachIndexed { index, entry ->
+            onProgress(index + 1, missing.size, entry.name)
+            try {
+                val largeVideo = entry.isVideo && entry.size > 20L * 1024 * 1024
+                if (largeVideo && entry.previewMessageId == null) {
+                    skippedLarge++
+                } else if (entry.previewMessageId != null &&
+                    entry.chatId != null
+                ) {
+                    val path = TdTelegram.downloadMessageFile(
+                        entry.chatId, entry.previewMessageId
+                    )
+                    var bytes = File(path).readBytes()
+                    if (WdfCrypto.isEncrypted(bytes)) {
+                        val password = TelegramSettings.encryptionPassword(context)
+                        if (password.isEmpty()) throw Exception("sin contraseña")
+                        bytes = WdfCrypto.decryptBytes(bytes, password)
+                    }
+                    val normalized = normalizeThumb(bytes)
+                        ?: throw Exception("preview no válida")
+                    val thumb = TelegramIndex.savePreview(
+                        context, entry.chatId,
+                        entry.originalMessageId ?: entry.previewMessageId,
+                        normalized
+                    )
+                    TelegramIndex.upsert(context, entry.copy(thumbFile = thumb))
+                    created++
+                } else {
+                    downloadEntry(context, entry) { _, _ -> }
+                    if (TelegramIndex.previewFile(
+                            context,
+                            TelegramIndex.entries.firstOrNull {
+                                it.key == entry.key
+                            } ?: entry
+                        ) != null
+                    ) created++ else failed++
+                }
+            } catch (e: Exception) {
+                failed++
+                TelegramIndex.recordError(
+                    "Rescanear «${entry.name}»: ${e.message}"
+                )
+            }
+        }
+        WebDavService.syncReplicaQuietly(context)
+        return "Rescaneado: $changed entradas nuevas o completadas, " +
+            "$created previews creadas" +
+            (if (skippedLarge > 0) {
+                ", $skippedLarge vídeos grandes omitidos sin descargar " +
+                    "enteros (su preview se crea al abrirlos)"
+            } else "") +
+            (if (failed > 0) ", $failed fallos" else "") + "."
     }
 
     // Reconstruye índice y previews desde el historial del chat destino

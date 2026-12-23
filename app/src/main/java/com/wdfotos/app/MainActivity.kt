@@ -44,17 +44,83 @@ import java.util.concurrent.Executors
 
 // Colores del tema oscuro de pho (semilla turquesa 02FED1, Material 3).
 object C {
-    val surface = Color.rgb(14, 21, 19)
-    val container = Color.rgb(27, 36, 33)
-    val containerHigh = Color.rgb(37, 48, 44)
-    val containerHighest = Color.rgb(46, 54, 51)
-    val onSurface = Color.rgb(222, 228, 224)
-    val onVariant = Color.rgb(191, 201, 197)
-    val primary = Color.rgb(79, 216, 192)
-    val primaryContainer = Color.rgb(0, 80, 74)
-    val onPrimaryContainer = Color.rgb(111, 247, 227)
-    val secondaryContainer = Color.rgb(58, 74, 70)
-    val onSecondaryContainer = Color.rgb(210, 232, 226)
+    var surface = Color.rgb(14, 21, 19)
+    var container = Color.rgb(27, 36, 33)
+    var containerHigh = Color.rgb(37, 48, 44)
+    var containerHighest = Color.rgb(46, 54, 51)
+    var onSurface = Color.rgb(222, 228, 224)
+    var onVariant = Color.rgb(191, 201, 197)
+    var primary = Color.rgb(79, 216, 192)
+    var primaryContainer = Color.rgb(0, 80, 74)
+    var onPrimaryContainer = Color.rgb(111, 247, 227)
+    var secondaryContainer = Color.rgb(58, 74, 70)
+    var onSecondaryContainer = Color.rgb(210, 232, 226)
+    var light = false
+    var tvMode = false
+
+    // Tema claro/oscuro/sistema y color de acento, persistentes.
+    fun load(context: Context) {
+        val prefs = context.getSharedPreferences("wdfotos", Context.MODE_PRIVATE)
+        val mode = prefs.getString("themeMode", "dark") ?: "dark"
+        light = when (mode) {
+            "light" -> true
+            "system" -> (context.resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK) !=
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+            else -> false
+        }
+        tvMode = (prefs.getString("viewMode", "mobile") == "tv") ||
+            (context.getSystemService(Context.UI_MODE_SERVICE) as?
+                android.app.UiModeManager)?.currentModeType ==
+                android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+        val accent = prefs.getString("accentColor", "turquoise") ?: "turquoise"
+        // primario oscuro, primario claro, contenedor oscuro, contenedor claro
+        val colors = when (accent) {
+            "blue" -> intArrayOf(
+                Color.rgb(140, 190, 255), Color.rgb(20, 90, 200),
+                Color.rgb(10, 60, 120), Color.rgb(205, 228, 255))
+            "violet" -> intArrayOf(
+                Color.rgb(205, 180, 255), Color.rgb(110, 60, 200),
+                Color.rgb(70, 40, 130), Color.rgb(232, 220, 255))
+            "orange" -> intArrayOf(
+                Color.rgb(255, 190, 120), Color.rgb(200, 100, 10),
+                Color.rgb(120, 60, 0), Color.rgb(255, 230, 200))
+            "pink" -> intArrayOf(
+                Color.rgb(255, 175, 205), Color.rgb(200, 50, 110),
+                Color.rgb(120, 20, 65), Color.rgb(255, 220, 235))
+            "green" -> intArrayOf(
+                Color.rgb(150, 230, 160), Color.rgb(30, 140, 60),
+                Color.rgb(15, 85, 40), Color.rgb(210, 245, 215))
+            else -> intArrayOf(
+                Color.rgb(79, 216, 192), Color.rgb(0, 125, 110),
+                Color.rgb(0, 80, 74), Color.rgb(190, 245, 235))
+        }
+        if (light) {
+            surface = Color.rgb(247, 250, 248)
+            container = Color.rgb(238, 243, 240)
+            containerHigh = Color.rgb(228, 235, 231)
+            containerHighest = Color.rgb(216, 226, 220)
+            onSurface = Color.rgb(24, 32, 29)
+            onVariant = Color.rgb(70, 84, 78)
+            primary = colors[1]
+            primaryContainer = colors[3]
+            onPrimaryContainer = colors[2]
+            secondaryContainer = Color.rgb(220, 232, 226)
+            onSecondaryContainer = Color.rgb(35, 55, 48)
+        } else {
+            surface = Color.rgb(14, 21, 19)
+            container = Color.rgb(27, 36, 33)
+            containerHigh = Color.rgb(37, 48, 44)
+            containerHighest = Color.rgb(46, 54, 51)
+            onSurface = Color.rgb(222, 228, 224)
+            onVariant = Color.rgb(191, 201, 197)
+            primary = colors[0]
+            primaryContainer = colors[2]
+            onPrimaryContainer = Color.rgb(235, 250, 246)
+            secondaryContainer = Color.rgb(58, 74, 70)
+            onSecondaryContainer = Color.rgb(210, 232, 226)
+        }
+    }
 }
 
 class MainActivity : Activity() {
@@ -92,6 +158,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = getSharedPreferences("wdfotos", Context.MODE_PRIVATE)
+        C.load(this)
         val root = FrameLayout(this).apply { setBackgroundColor(C.surface) }
         pageHost = FrameLayout(this)
         root.addView(pageHost, match())
@@ -393,6 +460,7 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 setPadding(dp(14), dp(7), dp(14), dp(7))
                 isClickable = true
+                focusable(this)
                 setOnClickListener {
                     if (index != tab) clearSelection()
                     showTab(index)
@@ -447,7 +515,23 @@ class MainActivity : Activity() {
         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
     )
 
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    private fun dp(v: Int): Int =
+        (v * resources.displayMetrics.density *
+            if (C.tvMode) 1.35f else 1f).toInt()
+
+    // Foco D-pad Android TV: enfocable y borde de acento al enfocar.
+    private fun focusable(view: View): View {
+        view.isFocusable = true
+        view.isFocusableInTouchMode = false
+        if (C.tvMode) {
+            view.setOnFocusChangeListener { v, hasFocus ->
+                v.alpha = if (hasFocus) 1f else 0.82f
+                v.scaleX = if (hasFocus) 1.04f else 1f
+                v.scaleY = if (hasFocus) 1.04f else 1f
+            }
+        }
+        return view
+    }
 
     private fun rounded(color: Int, radiusDp: Int, alpha: Int = 255): GradientDrawable =
         GradientDrawable().apply {
@@ -471,6 +555,7 @@ class MainActivity : Activity() {
             setPadding(dp(10), dp(10), dp(10), dp(10))
             layoutParams = LinearLayout.LayoutParams(dp(size + 20), dp(size + 20))
             isClickable = true
+            focusable(this)
         }
 
     private fun logoBar(actions: List<View>): View {
@@ -518,6 +603,7 @@ class MainActivity : Activity() {
                 }
             }
             isClickable = true
+            focusable(this)
             setOnClickListener {
                 if (isSelecting()) {
                     toggleLocalSelection(item, siblings, badge)
@@ -1456,6 +1542,9 @@ class MainActivity : Activity() {
     }
 
     private fun columns(key: String, def: Int): Int =
+        if (C.tvMode) 4 else columnsMobile(key, def)
+
+    private fun columnsMobile(key: String, def: Int): Int =
         prefs.getInt(key, def).coerceIn(2, 10)
 
     private fun gridView(items: List<MediaItem>, cols: Int): View {
@@ -1739,9 +1828,10 @@ class MainActivity : Activity() {
                 R.string.only_encrypted, prefs.getBoolean("onlyEncrypted", false)
             ))
             menu.add(0, 7, 3, R.string.swipe_delete)
-            addMediaFilterItems(menu, if (local) 1 else 2, 4)
-            menu.add(0, 5, 7, R.string.zoom_in)
-            menu.add(0, 6, 8, R.string.zoom_out)
+            if (!local) menu.add(0, 8, 4, R.string.rescan_cloud)
+            addMediaFilterItems(menu, if (local) 1 else 2, 5)
+            menu.add(0, 5, 8, R.string.zoom_in)
+            menu.add(0, 6, 9, R.string.zoom_out)
             setOnMenuItemClickListener { mi ->
                 if (handleMediaFilter(mi.itemId, if (local) 1 else 2)) {
                     return@setOnMenuItemClickListener true
@@ -1761,6 +1851,7 @@ class MainActivity : Activity() {
                         ).apply()
                         showTab(tab)
                     }
+                    8 -> rescanCloud()
                     7 -> if (local) {
                         val items = filteredLocal(
                             if (localBucket == null) allItems
@@ -1782,6 +1873,89 @@ class MainActivity : Activity() {
                 true
             }
             show()
+        }
+    }
+
+    // Rescanear nube: Telegram reconstruye y crea previews sin
+    // bajar vídeos grandes enteros; WebDAV relista y crea previews
+    // de imágenes y vídeos ligeros. Progreso visible.
+    private fun rescanCloud() {
+        val storages = CloudStorages.load(this)
+        val selected = CloudStorages.selected(this, storages)
+        if (selected == null) {
+            toast(getString(R.string.no_storages))
+            return
+        }
+        val progress = AlertDialog.Builder(this)
+            .setTitle(R.string.rescan_cloud)
+            .setMessage(getString(R.string.rescan_working))
+            .setCancelable(false)
+            .create()
+        progress.show()
+        Executors.newSingleThreadExecutor().execute {
+            val message = try {
+                if (selected.isTelegram) {
+                    TelegramService.rescanCloud(this) { done, total, name ->
+                        runOnUiThread {
+                            progress.setMessage(
+                                if (total > 0) {
+                                    getString(
+                                        R.string.rescan_progress, done, total
+                                    ) + "\n" + name
+                                } else {
+                                    name
+                                }
+                            )
+                        }
+                    }
+                } else {
+                    val entries = WebDavService.listEntries(this, selected)
+                    var created = 0
+                    var skipped = 0
+                    var failed = 0
+                    entries.forEachIndexed { index, entry ->
+                        runOnUiThread {
+                            progress.setMessage(
+                                getString(
+                                    R.string.rescan_progress,
+                                    index + 1, entries.size
+                                ) + "\n" + entry.name
+                            )
+                        }
+                        if (WebDavService.previewFile(
+                                this, selected, entry.path
+                            ) != null
+                        ) {
+                            return@forEachIndexed
+                        }
+                        if (entry.isVideo && entry.size > 20L * 1024 * 1024) {
+                            skipped++
+                        } else if (WebDavService.ensurePreview(
+                                this, selected, entry
+                            ) != null
+                        ) {
+                            created++
+                        } else {
+                            failed++
+                        }
+                    }
+                    runOnUiThread {
+                        webdavEntries = entries
+                        webdavLoadedFor = selected.id
+                    }
+                    getString(
+                        R.string.rescan_webdav_done,
+                        entries.size, created, skipped, failed
+                    )
+                }
+            } catch (e: Exception) {
+                friendlyError(e)
+            }
+            runOnUiThread {
+                progress.dismiss()
+                toast(message)
+                if (tab == 2) showTab(2)
+            }
         }
     }
 
@@ -2093,10 +2267,14 @@ class MainActivity : Activity() {
         root.addView(header)
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, dp(32))
+            setPadding(0, 0, 0, dp(150))
         }
         fill(column)
-        root.addView(ScrollView(this).apply { addView(column) },
+        root.addView(ScrollView(this).apply {
+            clipToPadding = false
+            isFocusable = true
+            addView(column)
+        },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         overlayHost.addView(root, match())
         overlayHost.visibility = View.VISIBLE
@@ -2117,6 +2295,7 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(14), dp(20), dp(14))
             if (onClick != null) {
                 isClickable = true
+                focusable(this)
                 setOnClickListener { onClick() }
             }
         }
@@ -2153,16 +2332,24 @@ class MainActivity : Activity() {
             ) { openAutoSyncSettings() })
             column.addView(listRow(
                 R.drawable.ic_tv, getString(R.string.view_mode),
-                getString(R.string.view_mode_mobile)
-            ) { toastPhase(4) })
+                if (prefs.getString("viewMode", "mobile") == "tv") {
+                    getString(R.string.view_mode_tv)
+                } else {
+                    getString(R.string.view_mode_mobile)
+                }
+            ) { chooseViewMode() })
             column.addView(listRow(
                 R.drawable.ic_brightness, getString(R.string.theme_mode),
-                getString(R.string.theme_dark)
-            ))
+                when (prefs.getString("themeMode", "dark")) {
+                    "light" -> getString(R.string.theme_light)
+                    "system" -> getString(R.string.theme_system)
+                    else -> getString(R.string.theme_dark)
+                }
+            ) { chooseTheme() })
             column.addView(listRow(
                 R.drawable.ic_palette, getString(R.string.accent_color),
-                getString(R.string.accent_default)
-            ))
+                accentLabel(prefs.getString("accentColor", "turquoise") ?: "turquoise")
+            ) { chooseAccent() })
             column.addView(listRow(
                 R.drawable.ic_bell, getString(R.string.notifications),
                 getString(R.string.notifications_desc)
@@ -2200,8 +2387,84 @@ class MainActivity : Activity() {
             column.addView(listRow(
                 R.drawable.ic_album, getString(R.string.about),
                 getString(R.string.version_label)
-            ))
+            ) {
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.about)
+                    .setMessage(
+                        getString(R.string.version_label) + "\nwdFotos · Ángel"
+                    )
+                    .setPositiveButton("OK", null)
+                    .show()
+            })
         }
+    }
+
+    private fun accentLabel(value: String): String = getString(
+        when (value) {
+            "blue" -> R.string.accent_blue
+            "violet" -> R.string.accent_violet
+            "orange" -> R.string.accent_orange
+            "pink" -> R.string.accent_pink
+            "green" -> R.string.accent_green
+            else -> R.string.accent_default
+        }
+    )
+
+    private fun chooseViewMode() {
+        val values = arrayOf("mobile", "tv")
+        val labels = arrayOf(
+            getString(R.string.view_mode_mobile),
+            getString(R.string.view_mode_tv)
+        )
+        val current = values.indexOf(
+            prefs.getString("viewMode", "mobile")
+        ).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.view_mode)
+            .setSingleChoiceItems(labels, current) { dialog, which ->
+                prefs.edit().putString("viewMode", values[which]).apply()
+                dialog.dismiss()
+                recreate()
+            }
+            .show()
+    }
+
+    private fun chooseTheme() {
+        val values = arrayOf("dark", "light", "system")
+        val labels = arrayOf(
+            getString(R.string.theme_dark),
+            getString(R.string.theme_light),
+            getString(R.string.theme_system)
+        )
+        val current = values.indexOf(
+            prefs.getString("themeMode", "dark")
+        ).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.theme_mode)
+            .setSingleChoiceItems(labels, current) { dialog, which ->
+                prefs.edit().putString("themeMode", values[which]).apply()
+                dialog.dismiss()
+                recreate()
+            }
+            .show()
+    }
+
+    private fun chooseAccent() {
+        val values = arrayOf(
+            "turquoise", "blue", "violet", "orange", "pink", "green"
+        )
+        val labels = values.map { accentLabel(it) }.toTypedArray()
+        val current = values.indexOf(
+            prefs.getString("accentColor", "turquoise")
+        ).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.accent_color)
+            .setSingleChoiceItems(labels, current) { dialog, which ->
+                prefs.edit().putString("accentColor", values[which]).apply()
+                dialog.dismiss()
+                recreate()
+            }
+            .show()
     }
 
     private fun openStorageSettings() {
@@ -3351,6 +3614,7 @@ class MainActivity : Activity() {
                 }
             }
             isClickable = true
+            focusable(this)
             setOnClickListener {
                 if (isSelecting()) {
                     toggleCloudSelection(storage, item, siblings, badge)
@@ -3533,9 +3797,7 @@ class MainActivity : Activity() {
             }
             Executors.newSingleThreadExecutor().execute {
                 try {
-                    if (streamFirst && item.telegram != null &&
-                        item.telegram.isVideo
-                    ) {
+                    if (streamFirst && item.telegram != null) {
                         // Si la sonda de streaming falla, no se aborta:
                         // se descarga entero y se reproduce igual.
                         val streamUri = try {
@@ -3730,6 +3992,7 @@ class MainActivity : Activity() {
                 }
             }
             isClickable = true
+            focusable(this)
             setOnClickListener {
                 if (isSelecting()) {
                     toggleCloudSelection(storage, item, siblings, badge)
@@ -3801,8 +4064,7 @@ class MainActivity : Activity() {
         storage: CloudStorage, entry: TelegramEntry,
         item: CloudItem, siblings: List<CloudItem>
     ) {
-        val maybeStreaming = entry.isVideo && entry.encrypted &&
-            entry.format != "WDF1"
+        val maybeStreaming = entry.encrypted && entry.format != "WDF1"
         val progress = AlertDialog.Builder(this)
             .setTitle(entry.name)
             .setMessage(
@@ -3840,13 +4102,19 @@ class MainActivity : Activity() {
                         }
                     }
                 ).toString()
+                TelegramIndex.load(this)
+                val corrected = TelegramIndex.entries.firstOrNull {
+                    it.key == entry.key
+                } ?: entry
+                val actualVideo = corrected.isVideo ||
+                    WdfStreamServer.isStreamUri(resultUri)
                 runOnUiThread {
                     progress.dismiss()
                     setupCloudViewer(storage, siblings, item, resultUri)
                     startActivity(Intent(this, ViewerActivity::class.java).apply {
                         putExtra(ViewerActivity.EXTRA_URI, resultUri)
-                        putExtra(ViewerActivity.EXTRA_NAME, entry.name)
-                        putExtra(ViewerActivity.EXTRA_VIDEO, entry.isVideo)
+                        putExtra(ViewerActivity.EXTRA_NAME, corrected.name)
+                        putExtra(ViewerActivity.EXTRA_VIDEO, actualVideo)
                         putExtra(ViewerActivity.EXTRA_SIZE, entry.size)
                         putExtra(
                             ViewerActivity.EXTRA_DATE,
@@ -3855,7 +4123,8 @@ class MainActivity : Activity() {
                         putExtra(ViewerActivity.EXTRA_CLOUD, "Telegram")
                         putExtra(
                             ViewerActivity.EXTRA_MIME,
-                            entry.mimeType ?: if (entry.isVideo) "video/*" else "image/*"
+                            corrected.mimeType
+                                ?: if (actualVideo) "video/mp4" else "image/*"
                         )
                     })
                 }
