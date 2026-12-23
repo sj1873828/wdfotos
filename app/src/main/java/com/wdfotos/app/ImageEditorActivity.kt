@@ -127,7 +127,7 @@ class ImageEditorActivity : Activity() {
     private fun buildLayout(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(C.surface)
+            setBackgroundColor(Color.BLACK)
         }
         root.setOnApplyWindowInsetsListener { view, insets ->
             val bars = insets.getInsets(
@@ -141,7 +141,8 @@ class ImageEditorActivity : Activity() {
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), dp(6), dp(10), dp(6))
+            setBackgroundColor(C.primary)
+            setPadding(dp(6), dp(4), dp(6), dp(4))
         }
         top.addView(iconButton(R.drawable.ic_back, getString(R.string.editor_back)) {
             onBackPressed()
@@ -152,8 +153,8 @@ class ImageEditorActivity : Activity() {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
             )
         }
-        titles.addView(text(getString(R.string.edit), 19f, bold = true))
-        titles.addView(text(sourceName, 12f, C.onVariant).apply {
+        titles.addView(text(getString(R.string.editor_title), 19f, Color.BLACK, bold = true))
+        titles.addView(text(sourceName, 12f, Color.argb(190,0,0,0)).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.MIDDLE
         })
@@ -162,19 +163,22 @@ class ImageEditorActivity : Activity() {
             undoLast()
         }
         top.addView(undoButton)
-        top.addView(text(getString(R.string.editor_save), 15f, C.onPrimaryContainer, bold = true).apply {
-            background = rounded(C.primaryContainer, 20)
-            setPadding(dp(18), dp(10), dp(18), dp(10))
-            isClickable = true
-            focusable(this)
-            setOnClickListener { saveCopy() }
+        // Guardar como (✓) y Compartir en la barra, como wdgallery.
+        top.addView(iconButton(R.drawable.ic_check, getString(R.string.editor_save_as)) {
+            saveCopy()
+        })
+        top.addView(iconButton(R.drawable.ic_share, getString(R.string.share)) {
+            shareEdited()
+        })
+        top.addView(iconButton(R.drawable.ic_more_vert, getString(R.string.more_options)) {
+            showEditorMenu(it)
         })
         root.addView(top)
 
         // Lienzo a pantalla completa entre cabecera y paneles.
         canvasView = EditorCanvas()
         val canvasHost = FrameLayout(this).apply {
-            setBackgroundColor(if (C.light) C.container else Color.BLACK)
+            setBackgroundColor(Color.BLACK)
             addView(canvasView, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -184,20 +188,21 @@ class ImageEditorActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
 
-        hintView = text("", 12f, C.onVariant).apply {
+        hintView = text("", 12f, Color.rgb(170,170,170)).apply {
             gravity = Gravity.CENTER
             setPadding(dp(12), dp(6), dp(12), 0)
         }
         root.addView(hintView)
 
-        panelHost = FrameLayout(this)
+        panelHost = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         root.addView(panelHost)
 
         // Acciones primarias, como en el editor de referencia:
         // Filtros, Recortar/Girar y Dibujar.
         val primary = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(10), dp(8), dp(10), dp(10))
+            setBackgroundColor(Color.argb(235, 0, 0, 0))
+            setPadding(dp(10), dp(6), dp(10), dp(8))
         }
         val defs = listOf(
             Triple(R.drawable.ic_filter, R.string.editor_filters, Mode.FILTERS),
@@ -213,11 +218,11 @@ class ImageEditorActivity : Activity() {
                 focusable(this)
                 setOnClickListener { switchMode(target) }
             }
+            item.contentDescription = getString(label)
             item.addView(ImageView(this).apply {
                 setImageResource(icon)
-                layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
             })
-            item.addView(text(getString(label), 13f).apply { gravity = Gravity.CENTER })
             primaryButtons.add(item)
             primary.addView(item, LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
@@ -234,13 +239,9 @@ class ImageEditorActivity : Activity() {
         val modes = listOf(Mode.FILTERS, Mode.CROP, Mode.DRAW)
         primaryButtons.forEachIndexed { index, item ->
             val selected = modes[index] == mode
-            item.background = if (selected) rounded(C.primaryContainer, 18) else null
-            val color = if (selected) C.onPrimaryContainer else C.onVariant
+            item.background = null
+            val color = if (selected) C.primary else Color.WHITE
             (item.getChildAt(0) as ImageView).setColorFilter(color)
-            (item.getChildAt(1) as TextView).apply {
-                setTextColor(color)
-                typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            }
         }
         hintView.text = when (mode) {
             Mode.FILTERS -> getString(R.string.editor_hint_filters)
@@ -272,17 +273,36 @@ class ImageEditorActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(4), dp(12), dp(2))
         }
+        // Filtros con miniatura de la propia foto, en fila
+        // horizontal como el editor de wdgallery.
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        chips.addView(chip(getString(R.string.editor_filter_original)) { applyOriginal() })
-        chips.addView(chip(getString(R.string.editor_filter_bw)) {
-            applyFilter(getString(R.string.editor_filter_bw), saturationMatrix(0f))
-        })
-        chips.addView(chip(getString(R.string.editor_filter_sepia)) {
-            applyFilter(getString(R.string.editor_filter_sepia), sepiaMatrix())
-        })
-        chips.addView(chip(getString(R.string.editor_filter_invert)) {
-            applyFilter(getString(R.string.editor_filter_invert), invertMatrix())
-        })
+        val filters = listOf<Triple<Int, ColorMatrix?, () -> Unit>>(
+            Triple(R.string.editor_filter_original, null) { applyOriginal() },
+            Triple(R.string.editor_filter_bw, saturationMatrix(0f)) {
+                applyFilter(getString(R.string.editor_filter_bw), saturationMatrix(0f))
+            },
+            Triple(R.string.editor_filter_sepia, sepiaMatrix()) {
+                applyFilter(getString(R.string.editor_filter_sepia), sepiaMatrix())
+            },
+            Triple(R.string.editor_filter_warm, warmMatrix()) {
+                applyFilter(getString(R.string.editor_filter_warm), warmMatrix())
+            },
+            Triple(R.string.editor_filter_cold, coldMatrix()) {
+                applyFilter(getString(R.string.editor_filter_cold), coldMatrix())
+            },
+            Triple(R.string.editor_filter_vintage, vintageMatrix()) {
+                applyFilter(getString(R.string.editor_filter_vintage), vintageMatrix())
+            },
+            Triple(R.string.editor_filter_contrast, contrastMatrix()) {
+                applyFilter(getString(R.string.editor_filter_contrast), contrastMatrix())
+            },
+            Triple(R.string.editor_filter_invert, invertMatrix()) {
+                applyFilter(getString(R.string.editor_filter_invert), invertMatrix())
+            }
+        )
+        for ((labelRes, matrix, action) in filters) {
+            chips.addView(filterThumb(getString(labelRes), matrix, action))
+        }
         column.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(chips)
@@ -335,16 +355,17 @@ class ImageEditorActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(6), 0, 0)
         }
-        actions.addView(chip(getString(R.string.editor_rotate)) { rotate90() })
-        actions.addView(chip(getString(R.string.editor_flip_h)) { flip(horizontal = true) })
-        actions.addView(chip(getString(R.string.editor_flip_v)) { flip(horizontal = false) })
-        actions.addView(chip(getString(R.string.editor_crop_center)) {
+        // Fila de iconos de transformar, como wdgallery: girar,
+        // voltear H/V, centrar y aplicar recorte.
+        actions.gravity = Gravity.CENTER
+        actions.addView(panelIcon(R.drawable.ic_rotate_right, R.string.editor_rotate) { rotate90() })
+        actions.addView(panelIcon(R.drawable.ic_flip_h, R.string.editor_flip_h) { flip(horizontal = true) })
+        actions.addView(panelIcon(R.drawable.ic_flip_v, R.string.editor_flip_v) { flip(horizontal = false) })
+        actions.addView(panelIcon(R.drawable.ic_crop, R.string.editor_crop_center) {
             centerCropRect()
             canvasView.invalidate()
         })
-        actions.addView(chip(getString(R.string.editor_crop_apply), accent = true) {
-            applyCrop()
-        })
+        actions.addView(panelIcon(R.drawable.ic_check, R.string.editor_crop_apply) { applyCrop() })
         column.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(actions)
@@ -374,7 +395,7 @@ class ImageEditorActivity : Activity() {
                     setColor(color)
                     setStroke(
                         dp(if (color == drawColor) 3 else 1),
-                        if (color == drawColor) C.primary else C.onVariant
+                        if (color == drawColor) C.primary else Color.rgb(190,190,190)
                     )
                 }
                 layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
@@ -398,7 +419,7 @@ class ImageEditorActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(4), 0, 0)
         }
-        widthRow.addView(text(getString(R.string.editor_draw_width), 13f, C.onVariant))
+        widthRow.addView(text(getString(R.string.editor_draw_width), 13f, Color.rgb(190,190,190)))
         val seek = SeekBar(this).apply {
             max = 49
             progress = drawWidth - 1
@@ -429,6 +450,20 @@ class ImageEditorActivity : Activity() {
         return column
     }
 
+    private fun panelIcon(icon: Int, labelRes: Int, onClick: () -> Unit): View =
+        ImageView(this).apply {
+            setImageResource(icon)
+            setColorFilter(Color.WHITE)
+            contentDescription = getString(labelRes)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(dp(52), dp(48)).apply {
+                rightMargin = dp(6)
+            }
+            isClickable = true
+            focusable(this)
+            setOnClickListener { onClick() }
+        }
+
     private fun chip(
         label: String,
         selected: Boolean = false,
@@ -436,16 +471,16 @@ class ImageEditorActivity : Activity() {
         onClick: () -> Unit
     ): View = text(
         label, 14f,
-        if (selected || accent) C.onPrimaryContainer else C.onSurface,
+        if (selected || accent) Color.BLACK else Color.WHITE,
         bold = selected || accent
     ).apply {
         background = rounded(
-            if (selected || accent) C.primaryContainer else C.containerHigh, 18
+            if (selected || accent) C.primary else Color.rgb(38,38,38), 18
         )
         setPadding(dp(14), dp(9), dp(14), dp(9))
         isClickable = true
         focusable(this)
-        setOnClickListener { onClick() }
+        setOnClickListener { onClick(this) }
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
@@ -459,10 +494,10 @@ class ImageEditorActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        row.addView(text(getString(labelRes), 13f, C.onVariant).apply {
+        row.addView(text(getString(labelRes), 13f, Color.rgb(190,190,190)).apply {
             layoutParams = LinearLayout.LayoutParams(dp(92), ViewGroup.LayoutParams.WRAP_CONTENT)
         })
-        val valueView = text(value.toString(), 13f, C.onVariant).apply {
+        val valueView = text(value.toString(), 13f, Color.rgb(190,190,190)).apply {
             gravity = Gravity.END
             layoutParams = LinearLayout.LayoutParams(dp(36), ViewGroup.LayoutParams.WRAP_CONTENT)
         }
@@ -613,6 +648,126 @@ class ImageEditorActivity : Activity() {
             0f, 0f, 0f, 1f, 0f
         )
     )
+
+    private fun warmMatrix(): ColorMatrix = ColorMatrix(
+        floatArrayOf(
+            1.12f, 0f, 0f, 0f, 8f,
+            0f, 1.02f, 0f, 0f, 2f,
+            0f, 0f, 0.88f, 0f, -8f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+
+    private fun coldMatrix(): ColorMatrix = ColorMatrix(
+        floatArrayOf(
+            0.9f, 0f, 0f, 0f, -6f,
+            0f, 1.0f, 0f, 0f, 0f,
+            0f, 0f, 1.14f, 0f, 10f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+
+    private fun vintageMatrix(): ColorMatrix {
+        val matrix = sepiaMatrix()
+        matrix.postConcat(saturationMatrix(0.65f))
+        return matrix
+    }
+
+    private fun contrastMatrix(): ColorMatrix = ColorMatrix(
+        floatArrayOf(
+            1.3f, 0f, 0f, 0f, -38f,
+            0f, 1.3f, 0f, 0f, -38f,
+            0f, 0f, 1.3f, 0f, -38f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+
+    private fun filterThumb(
+        label: String, matrix: ColorMatrix?, onClick: () -> Unit
+    ): View {
+        val item = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            isClickable = true
+            focusable(this)
+            contentDescription = label
+            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = dp(10) }
+        }
+        val thumb = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            layoutParams = LinearLayout.LayoutParams(dp(64), dp(64))
+            background = rounded(Color.rgb(38, 38, 38), 8)
+            clipToOutline = true
+            if (matrix != null) {
+                colorFilter = ColorMatrixColorFilter(matrix)
+            }
+        }
+        val source = bitmap ?: original
+        if (source != null) {
+            val side = min(160, min(source.width, source.height))
+            val cropped = Bitmap.createBitmap(
+                source, (source.width - side) / 2,
+                (source.height - side) / 2, side, side
+            )
+            thumb.setImageBitmap(cropped)
+        }
+        item.addView(thumb)
+        item.addView(text(label, 11.5f, Color.WHITE).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            setPadding(0, dp(4), 0, 0)
+        })
+        return item
+    }
+
+    private fun showEditorMenu(anchor: View) {
+        android.widget.PopupMenu(this, anchor).apply {
+            menu.add(getString(R.string.editor_save_as))
+            menu.add(getString(R.string.share))
+            menu.add(getString(R.string.editor_undo))
+            setOnMenuItemClickListener { item ->
+                when (item.title) {
+                    getString(R.string.editor_save_as) -> saveCopy()
+                    getString(R.string.share) -> shareEdited()
+                    else -> undoLast()
+                }
+                true
+            }
+            show()
+        }
+    }
+
+    private fun shareEdited() {
+        if (bitmap == null) return
+        if (mode == Mode.CROP && !cropIsFull()) applyCrop() else {
+            bakeAdjustments()
+            bakeStrokes()
+        }
+        val current = bitmap ?: return
+        Executors.newSingleThreadExecutor().execute {
+            try {
+                val dir = java.io.File(cacheDir, "share").apply { mkdirs() }
+                val file = java.io.File(dir, "wdFotos-editada.jpg")
+                java.io.FileOutputStream(file).use { out ->
+                    current.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                }
+                runOnUiThread {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/jpeg"
+                        putExtra(Intent.EXTRA_STREAM, ShareProvider.uriFor(file))
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(send, getString(R.string.share)))
+                }
+            } catch (e: Exception) {
+                runOnUiThread { toast(e.message ?: e.toString()) }
+            }
+        }
+    }
 
     private fun adjustMatrix(): ColorMatrix {
         val matrix = ColorMatrix()
@@ -950,7 +1105,7 @@ class ImageEditorActivity : Activity() {
         }
 
     private fun text(
-        s: String, size: Float, color: Int = C.onSurface, bold: Boolean = false
+        s: String, size: Float, color: Int = Color.WHITE, bold: Boolean = false
     ) = TextView(this).apply {
         text = s
         textSize = size
@@ -958,16 +1113,16 @@ class ImageEditorActivity : Activity() {
         if (bold) typeface = Typeface.DEFAULT_BOLD
     }
 
-    private fun iconButton(icon: Int, description: String, onClick: () -> Unit) =
+    private fun iconButton(icon: Int, description: String, onClick: (View) -> Unit) =
         ImageView(this).apply {
             setImageResource(icon)
-            setColorFilter(C.onSurface)
+            setColorFilter(Color.BLACK)
             contentDescription = description
             setPadding(dp(10), dp(10), dp(10), dp(10))
             layoutParams = LinearLayout.LayoutParams(dp(46), dp(46))
             isClickable = true
             focusable(this)
-            setOnClickListener { onClick() }
+            setOnClickListener { onClick(this) }
         }
 
     private fun toast(message: String) {
@@ -1012,7 +1167,7 @@ class ImageEditorActivity : Activity() {
             val current = bitmap
             if (current == null) {
                 val paint = Paint().apply {
-                    color = C.onVariant
+                    color = Color.rgb(190,190,190)
                     textSize = dp(16).toFloat()
                     textAlign = Paint.Align.CENTER
                     isAntiAlias = true

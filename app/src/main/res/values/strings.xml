@@ -329,4 +329,10 @@ Los originales no se han borrado ni cambiado.</string>
     <string name="rotate_180">Rotar 180 grados</string>
     <string name="rotated_saved">Copia girada guardada en Pictures/wdFotos</string>
     <string name="more_options">Más opciones</string>
+    <string name="editor_title">Editor</string>
+    <string name="editor_save_as">Guardar como</string>
+    <string name="editor_filter_warm">Cálido</string>
+    <string name="editor_filter_cold">Frío</string>
+    <string name="editor_filter_vintage">Vintage</string>
+    <string name="editor_filter_contrast">Contraste</string>
 </resources>

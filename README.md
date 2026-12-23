@@ -200,6 +200,18 @@ como descarga pública `apk-latest`. En local: JDK 17 y
   comprueba que el archivo descargado existe, se borra la copia local
   caducada y se vuelve a descargar, el visor decodifica el archivo
   local directamente y los errores ya no muestran rutas internas.
+- 0.7.8: el editor se ve como el de wdgallery-android (uGeek,
+  GPL-3.0; reimplementación propia sin copiar su código, con
+  atribución): barra superior con Guardar como (✓), Compartir y
+  menú, lienzo y barras en negro, acciones primarias abajo solo con
+  iconos (Filtros, Transformar, Dibujar) con el acento en la activa,
+  filtros con miniatura de la propia foto (Original, Blanco y negro,
+  Sepia, Cálido, Frío, Vintage, Contraste, Invertir) y fila de
+  iconos de transformar (girar, voltear H/V, centrar, aplicar).
+  En el visor, nombre, fecha/hora, nube, contador y tamaño van a
+  pie de página en horizontal abajo; la cabecera lleva solo iconos
+  y la información extra se muestra en fila horizontal desplazable
+  sobre el pie, no en vertical.
 - 0.7.7: Rotar, Editar y Redimensionar ya abren la imagen de forma
   robusta en Local y Nube: el origen se copia una sola vez a caché
   propia, se decodifica desde archivo con muestreo e ImageDecoder de

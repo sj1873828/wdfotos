@@ -25,6 +25,7 @@ import android.widget.LinearLayout
 import android.widget.EditText
 import android.widget.MediaController
 import android.widget.PopupMenu
+import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -81,9 +82,10 @@ class ViewerActivity : Activity() {
     }
 
     private lateinit var header: LinearLayout
-    private lateinit var infoText: TextView
-    private lateinit var counterText: TextView
-    private lateinit var infoPanel: ScrollView
+    private lateinit var footer: LinearLayout
+    private lateinit var footerName: TextView
+    private lateinit var footerMeta: TextView
+    private lateinit var infoPanel: HorizontalScrollView
     private lateinit var pageHost: FrameLayout
     private lateinit var statusText: TextView
     private var headerVisible = true
@@ -146,25 +148,11 @@ class ViewerActivity : Activity() {
             setOnClickListener { finish() }
         }
         header.addView(back)
-        val texts = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), 0, dp(8), 0)
-        }
-        infoText = TextView(this).apply {
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            maxLines = 2
-        }
-        counterText = TextView(this).apply {
-            textSize = 12f
-            setTextColor(Color.rgb(200, 200, 200))
-        }
-        texts.addView(infoText)
-        texts.addView(counterText)
-        header.addView(
-            texts,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        )
+        // La cabecera lleva solo iconos; nombre, fecha y datos van
+        // a pie de página, en horizontal abajo.
+        header.addView(View(this), LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+        ))
         // Rotar a la izquierda, a la derecha y 180 grados, iconos
         // planos arriba; guardan copia nueva sin pisar el original.
         header.addView(headerIcon(R.drawable.ic_rotate_left, R.string.rotate_left) {
@@ -222,11 +210,41 @@ class ViewerActivity : Activity() {
             move(1)
         })
 
-        infoPanel = ScrollView(this).apply {
+        // Pie de página horizontal: nombre en una línea y, debajo,
+        // fecha/hora, nube, contador y tamaño en una sola línea.
+        footer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.argb(175, 0, 0, 0))
+            setPadding(dp(16), dp(8), dp(16), dp(10))
+        }
+        footerName = TextView(this).apply {
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        }
+        footerMeta = TextView(this).apply {
+            textSize = 12.5f
+            setTextColor(Color.rgb(205, 205, 205))
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        footer.addView(footerName)
+        footer.addView(footerMeta)
+        // Información extra en fila horizontal desplazable sobre el
+        // pie, nunca en columna vertical ocupando la pantalla.
+        infoPanel = HorizontalScrollView(this).apply {
             setBackgroundColor(Color.argb(210, 10, 14, 13))
+            isHorizontalScrollBarEnabled = false
             visibility = View.GONE
         }
-        root.addView(infoPanel, FrameLayout.LayoutParams(
+        val bottomStack = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        bottomStack.addView(infoPanel)
+        bottomStack.addView(footer)
+        root.addView(bottomStack, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
         ))
@@ -236,7 +254,7 @@ class ViewerActivity : Activity() {
                 WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
             )
             header.setPadding(dp(8), dp(6) + bars.top, dp(8), dp(6))
-            infoPanel.setPadding(0, 0, 0, bars.bottom)
+            footer.setPadding(dp(16), dp(8), dp(16), dp(10) + bars.bottom)
             insets
         }
         setContentView(root)
@@ -322,11 +340,13 @@ class ViewerActivity : Activity() {
         } else {
             ""
         }
-        infoText.text = listOf(page.name.substringAfterLast('/'), page.cloud)
-            .filter { it.isNotEmpty() }.joinToString(" · ")
-        counterText.text = getString(
-            R.string.viewer_counter, index + 1, list.size
-        ) + if (dateText.isNotEmpty()) " · $dateText" else ""
+        footerName.text = page.name.substringAfterLast('/')
+        footerMeta.text = listOf(
+            dateText,
+            page.cloud,
+            getString(R.string.viewer_counter, index + 1, list.size),
+            if (page.size > 0) formatSize(page.size) else ""
+        ).filter { it.isNotEmpty() }.joinToString("  ·  ")
         buildInfo(page, dateText)
         val uriText = page.uri
         if (uriText.isNullOrEmpty()) {
@@ -380,12 +400,29 @@ class ViewerActivity : Activity() {
         lines.add("Tipo: ${page.mime}")
         if (page.info.isNotEmpty()) lines.add(page.info)
         infoPanel.removeAllViews()
-        infoPanel.addView(TextView(this).apply {
-            text = lines.joinToString("\n")
-            textSize = 15f
-            setTextColor(Color.WHITE)
-            setPadding(dp(20), dp(16), dp(20), dp(20))
-        })
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        for (line in lines) {
+            row.addView(TextView(this).apply {
+                text = line
+                textSize = 13.5f
+                setTextColor(Color.WHITE)
+                maxLines = 1
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(16).toFloat()
+                    setColor(Color.argb(70, 255, 255, 255))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = dp(8) }
+            })
+        }
+        infoPanel.addView(row)
     }
 
     private fun headerIcon(
@@ -1163,6 +1200,7 @@ class ViewerActivity : Activity() {
     private fun toggleHeader() {
         headerVisible = !headerVisible
         header.visibility = if (headerVisible) View.VISIBLE else View.GONE
+        footer.visibility = header.visibility
         if (!headerVisible) infoPanel.visibility = View.GONE
         if (headerVisible) enterFullscreen()
     }
