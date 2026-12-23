@@ -200,6 +200,10 @@ como descarga pública `apk-latest`. En local: JDK 17 y
   comprueba que el archivo descargado existe, se borra la copia local
   caducada y se vuelve a descargar, el visor decodifica el archivo
   local directamente y los errores ya no muestran rutas internas.
+- 0.7.9: en el visor, la cabecera con Rotar, información,
+  compartir y tres puntos queda pegada a la parte superior de la
+  pantalla, sin hueco extra y respetando la zona segura de la
+  barra de notificaciones.
 - 0.7.8: el editor se ve como el de wdgallery-android (uGeek,
   GPL-3.0; reimplementación propia sin copiar su código, con
   atribución): barra superior con Guardar como (✓), Compartir y

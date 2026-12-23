@@ -136,7 +136,7 @@ class ViewerActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(Color.argb(160, 0, 0, 0))
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setPadding(dp(8), 0, dp(8), 0)
         }
         val back = ImageView(this).apply {
             setImageResource(R.drawable.ic_back)
@@ -253,7 +253,7 @@ class ViewerActivity : Activity() {
             val bars = insets.getInsets(
                 WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
             )
-            header.setPadding(dp(8), dp(6) + bars.top, dp(8), dp(6))
+            header.setPadding(dp(8), bars.top, dp(8), 0)
             footer.setPadding(dp(16), dp(8), dp(16), dp(10) + bars.bottom)
             insets
         }
