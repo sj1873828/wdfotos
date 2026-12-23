@@ -200,6 +200,17 @@ como descarga pública `apk-latest`. En local: JDK 17 y
   comprueba que el archivo descargado existe, se borra la copia local
   caducada y se vuelve a descargar, el visor decodifica el archivo
   local directamente y los errores ya no muestran rutas internas.
+- 0.7.1: revisión profunda de abrir en Nube → Telegram. El mensaje
+  se resuelve probando los candidatos de chat e id (cuenta, bot
+  <<20, índice de pho o reconstruido) y el índice se corrige con la
+  identidad confirmada por TDLib. La descarga completa solo vale si
+  el tamaño cuadra; copia parcial o caducada se borra y se descarga
+  de nuevo, con progreso visible. Si el streaming WDF2 no arranca o
+  falla al reproducir, se descarga entero y se reproduce igual. El
+  descifrado que falla dice si es contraseña o archivo dañado y deja
+  diagnóstico (formato, tamaños, chat y mensaje) en Ajustes →
+  Telegram, sin rutas internas. Cabecera del visor con información
+  y compartir como iconos planos, sin fondo de botón.
 - 0.7.0: streaming cifrado WDF2 solo en Telegram. Los vídeos
   nuevos cifrados se suben por bloques de 1 MiB (formato común con
   ytdltel, especificado arriba) y se reproducen sin descargar el

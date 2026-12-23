@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">wdFotos</string>
-    <string name="version_label">Versión 0.7.0 · Kotlin</string>
+    <string name="version_label">Versión 0.7.1 · Kotlin</string>
     <string name="tab_home">Inicio</string>
     <string name="tab_local">Local</string>
     <string name="tab_cloud">Nube</string>

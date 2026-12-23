@@ -2618,6 +2618,10 @@ class MainActivity : Activity() {
 
     // Nunca enseñar rutas internas (/data/data/...) al usuario.
     private fun friendlyError(e: Exception): String {
+        if (e is javax.crypto.AEADBadTagException) {
+            return "No se pudo descifrar: contraseña de cifrado " +
+                "incorrecta o archivo dañado en Telegram."
+        }
         val msg = e.message ?: ""
         return if (msg.contains("/data/") || msg.contains("cacheDir") ||
             e is java.io.FileNotFoundException
@@ -3529,10 +3533,23 @@ class MainActivity : Activity() {
             }
             Executors.newSingleThreadExecutor().execute {
                 try {
-                    if (streamFirst && item.telegram != null) {
-                        val streamUri = TelegramService.openVideoStream(
-                            this, item.telegram
-                        )
+                    if (streamFirst && item.telegram != null &&
+                        item.telegram.isVideo
+                    ) {
+                        // Si la sonda de streaming falla, no se aborta:
+                        // se descarga entero y se reproduce igual.
+                        val streamUri = try {
+                            TelegramService.openVideoStream(
+                                this, item.telegram
+                            )
+                        } catch (e: Exception) {
+                            TelegramIndex.recordError(
+                                "Streaming de «${item.telegram.name}» no " +
+                                    "arrancó (${e.message}); se descarga " +
+                                    "entero."
+                            )
+                            null
+                        }
                         if (streamUri != null) {
                             callback(streamUri, null)
                             return@execute
@@ -3541,7 +3558,17 @@ class MainActivity : Activity() {
                     val file = when {
                         item.telegram != null -> TelegramService.downloadEntry(
                             this, item.telegram
-                        ) { _, _ -> }
+                        ) { received, total ->
+                            ViewerActivity.pageProgress?.invoke(
+                                getString(R.string.tg_downloading) + " " +
+                                    formatSize(received) +
+                                    if (total > 0) {
+                                        " / " + formatSize(total)
+                                    } else {
+                                        ""
+                                    }
+                            )
+                        }
                         item.webdav != null -> WebDavService.downloadEntry(
                             this, storage, item.webdav
                         )
@@ -3789,7 +3816,15 @@ class MainActivity : Activity() {
         progress.show()
         Executors.newSingleThreadExecutor().execute {
             try {
-                val streamUri = TelegramService.openVideoStream(this, entry)
+                val streamUri = try {
+                    TelegramService.openVideoStream(this, entry)
+                } catch (e: Exception) {
+                    TelegramIndex.recordError(
+                        "Streaming de «${entry.name}» no arrancó " +
+                            "(${e.message}); se descarga entero."
+                    )
+                    null
+                }
                 val resultUri = streamUri ?: Uri.fromFile(
                     TelegramService.downloadEntry(this, entry) { received, total ->
                         runOnUiThread {

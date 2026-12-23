@@ -26,7 +26,9 @@ data class TelegramSent(
 // sueltos (streaming WDF2) sin resolver el mensaje en cada bloque.
 data class TelegramFileHandle(
     val fileId: Int,
-    val size: Long
+    val size: Long,
+    val chatId: Long = 0L,
+    val messageId: Long = 0L
 )
 
 data class TelegramHistoryMessage(
@@ -181,7 +183,7 @@ object TdTelegram {
                     "es",
                     "Android",
                     "",
-                    "0.7.0"
+                    "0.7.1"
                 )
             )
         } catch (e: Exception) {
@@ -398,26 +400,67 @@ object TdTelegram {
         }
     }
 
-    private fun messageFile(chatId: Long, messageId: Long): TdApi.File {
+    // Mensaje resuelto de verdad: chat e id que TDLib confirmó.
+    data class ResolvedMessageFile(
+        val file: TdApi.File, val chatId: Long, val messageId: Long
+    )
+
+    private fun messageFile(chatId: Long, messageId: Long): TdApi.File =
+        resolveMessageFile(listOf(chatId), listOf(messageId)).file
+
+    // El índice puede venir de pho, del bot o reconstruido: el id
+    // guardado puede ser de Bot API (en TDLib va <<20), ya de TDLib,
+    // o el chat puede ser otro (destino cambiado). Se prueban los
+    // candidatos en orden y se devuelve el que TDLib confirma, para
+    // corregir el índice con la identidad real y no la pedida.
+    fun resolveMessageFile(
+        chatIds: List<Long>, messageIds: List<Long>
+    ): ResolvedMessageFile {
         if (!isAuthorized) throw Exception("Telegram: sesión de cuenta no iniciada")
-        val effectiveChat = if (chatId != 0L) {
-            try {
-                request(TdApi.GetChat(chatId))
-            } catch (e: Exception) {
+        val chats = LinkedHashSet<Long>()
+        chatIds.forEach { if (it != 0L) chats.add(it) }
+        if (chats.isEmpty()) chats.add(savedMessages())
+        var lastError: Exception? = null
+        for (chatId in chats) {
+            try { request(TdApi.GetChat(chatId)) } catch (e: Exception) { }
+            for (messageId in messageIds.distinct()) {
+                if (messageId == 0L) continue
+                try {
+                    val message = request(
+                        TdApi.GetMessage(chatId, messageId)
+                    ) as TdApi.Message
+                    val file = fileFromContent(message.content)
+                    if (file != null) {
+                        return ResolvedMessageFile(
+                            file,
+                            if (message.chatId != 0L) message.chatId else chatId,
+                            message.id
+                        )
+                    }
+                    lastError = Exception(
+                        "Telegram: el mensaje no contiene un archivo"
+                    )
+                } catch (e: Exception) {
+                    lastError = e
+                }
             }
-            chatId
-        } else {
-            savedMessages()
         }
-        val message = request(TdApi.GetMessage(effectiveChat, messageId)) as TdApi.Message
-        return fileFromContent(message.content)
-            ?: throw Exception("Telegram: el mensaje no contiene un archivo")
+        throw lastError
+            ?: Exception("Telegram: no se encontró el mensaje del archivo")
     }
 
-    fun openMessageFile(chatId: Long, messageId: Long): TelegramFileHandle {
-        val file = messageFile(chatId, messageId)
+    fun openMessageFile(chatId: Long, messageId: Long): TelegramFileHandle =
+        openMessageFile(listOf(chatId), listOf(messageId))
+
+    fun openMessageFile(
+        chatIds: List<Long>, messageIds: List<Long>
+    ): TelegramFileHandle {
+        val resolved = resolveMessageFile(chatIds, messageIds)
+        val file = resolved.file
         val size = if (file.size > 0) file.size else file.expectedSize
-        return TelegramFileHandle(file.id, size)
+        return TelegramFileHandle(
+            file.id, size, resolved.chatId, resolved.messageId
+        )
     }
 
     // Descarga solo el rango [offset, offset+length) del archivo con
@@ -514,46 +557,100 @@ object TdTelegram {
 
     // Descarga entera el archivo del mensaje y devuelve la ruta
     // local de TDLib ya completa (vídeos WDF1 y descarga completa).
+    // La copia local solo vale si su tamaño cuadra con el esperado:
+    // una copia parcial o caducada (p. ej. de un streaming anterior)
+    // se borra y se descarga de nuevo una vez, en vez de entregar un
+    // archivo truncado que luego no descifra ni se abre.
     fun downloadMessageFile(
         chatId: Long, messageId: Long,
         onProgress: ((Long, Long) -> Unit)? = null
-    ): String {
-        val file = messageFile(chatId, messageId)
+    ): String = downloadMessageFile(
+        listOf(chatId), listOf(messageId), onProgress
+    ).first
+
+    // Devuelve ruta local y el mensaje confirmado por TDLib.
+    fun downloadMessageFile(
+        chatIds: List<Long>, messageIds: List<Long>,
+        onProgress: ((Long, Long) -> Unit)? = null
+    ): Pair<String, ResolvedMessageFile> {
+        val resolved = resolveMessageFile(chatIds, messageIds)
+        val file = resolved.file
+        val total = if (file.size > 0) file.size else file.expectedSize
         fun completedPath(f: TdApi.File): String? {
-            val local = f.local
-            val f = local?.path?.let { java.io.File(it) }
-            return if (local != null && local.isDownloadingCompleted &&
-                f != null && f.isFile && f.length() > 0
+            val local = f.local ?: return null
+            val localFile = local.path?.takeIf { it.isNotEmpty() }
+                ?.let { File(it) } ?: return null
+            val sizeOk = if (total > 0) {
+                localFile.length() == total
+            } else {
+                localFile.length() > 0
+            }
+            return if (local.isDownloadingCompleted && localFile.isFile &&
+                sizeOk
             ) {
                 local.path
             } else {
                 null
             }
         }
-        completedPath(file)?.let { return it }
-        if (file.local?.isDownloadingCompleted == true) {
-            try { request(TdApi.DeleteFile(file.id)) } catch (e: Exception) { }
-        }
-        val total = if (file.expectedSize > 0) file.expectedSize else file.size
+        completedPath(file)?.let { return it to resolved }
+        // Copia local que TDLib da por completa pero no cuadra, o
+        // descarga parcial anterior: fuera y a descargar entero.
+        try { request(TdApi.DeleteFile(file.id)) } catch (e: Exception) { }
+        var retried = false
         val started = request(
             TdApi.DownloadFile(file.id, 32, 0, 0, false)
         ) as TdApi.File
-        completedPath(started)?.let { return it }
+        completedPath(started)?.let { return it to resolved }
         val deadline = System.currentTimeMillis() + 60L * 60 * 1000
+        var lastProgressAt = System.currentTimeMillis()
+        var lastDownloaded = -1L
         while (System.currentTimeMillis() < deadline) {
-            Thread.sleep(1000)
+            Thread.sleep(500)
             val current = request(TdApi.GetFile(file.id)) as TdApi.File
             val local = current.local
             if (local != null) {
                 onProgress?.invoke(local.downloadedSize, total)
-                if (!local.isDownloadingCompleted && !local.isDownloadingActive) {
+                if (local.downloadedSize != lastDownloaded) {
+                    lastDownloaded = local.downloadedSize
+                    lastProgressAt = System.currentTimeMillis()
+                }
+                if (local.isDownloadingCompleted) {
+                    completedPath(current)?.let { return it to resolved }
+                    if (!retried) {
+                        retried = true
+                        try {
+                            request(TdApi.DeleteFile(file.id))
+                        } catch (e: Exception) { }
+                        request(TdApi.DownloadFile(file.id, 32, 0, 0, false))
+                        lastProgressAt = System.currentTimeMillis()
+                        continue
+                    }
+                    throw Exception(
+                        "Telegram: la copia descargada no cuadra con el " +
+                            "tamaño del archivo; inténtalo de nuevo."
+                    )
+                }
+                if (!local.isDownloadingActive) {
                     if (!local.canBeDownloaded) {
                         throw Exception("Telegram: la descarga se interrumpió")
                     }
                     request(TdApi.DownloadFile(file.id, 32, 0, 0, false))
+                } else if (System.currentTimeMillis() - lastProgressAt >
+                    90_000
+                ) {
+                    // Descarga activa sin avanzar: se relanza una vez.
+                    if (!retried) {
+                        retried = true
+                        try {
+                            request(TdApi.CancelDownloadFile(file.id, false))
+                        } catch (e: Exception) { }
+                        request(TdApi.DownloadFile(file.id, 32, 0, 0, false))
+                        lastProgressAt = System.currentTimeMillis()
+                    }
                 }
             }
-            completedPath(current)?.let { return it }
+            completedPath(current)?.let { return it to resolved }
         }
         throw Exception("Telegram: descarga sin completar (60 min)")
     }

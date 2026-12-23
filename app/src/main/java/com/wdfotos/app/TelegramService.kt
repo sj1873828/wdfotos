@@ -442,6 +442,68 @@ object TelegramService {
         }
     }
 
+    // Candidatos de chat e id para resolver una entrada: el índice
+    // puede venir de pho, del bot (id Bot API, en TDLib <<20), de la
+    // cuenta (id TDLib ya desplazado) o reconstruido, y el destino
+    // pudo cambiar. El orden respeta viaClient cuando se conoce.
+    private fun chatCandidates(
+        context: Context, entry: TelegramEntry
+    ): List<Long> {
+        val chats = LinkedHashSet<Long>()
+        entry.chatId?.let { if (it != 0L) chats.add(it) }
+        val target = TelegramSettings.targetChatId(context)
+        if (target != 0L) chats.add(target)
+        TelegramSettings.botChatId(context).toLongOrNull()?.let {
+            if (it != 0L) chats.add(it)
+        }
+        return chats.toList()
+    }
+
+    private fun messageCandidates(entry: TelegramEntry): List<Long> {
+        val messageId = entry.originalMessageId ?: return emptyList()
+        val shifted = messageId shl 20
+        val unshifted = if (messageId != 0L && messageId % (1L shl 20) == 0L) {
+            messageId shr 20
+        } else {
+            null
+        }
+        return when (entry.viaClient) {
+            false -> listOfNotNull(shifted, messageId, unshifted)
+            true -> listOfNotNull(messageId, shifted, unshifted)
+            null -> listOfNotNull(messageId, shifted, unshifted)
+        }.distinct()
+    }
+
+    // Guarda en el índice la identidad confirmada por TDLib si la
+    // guardada no era la real (chat o id corregidos al abrir).
+    private fun rememberResolved(
+        context: Context, entry: TelegramEntry,
+        chatId: Long, messageId: Long
+    ) {
+        try {
+            if (chatId == 0L || messageId == 0L) return
+            if (entry.chatId == chatId &&
+                entry.originalMessageId == messageId &&
+                entry.viaClient == true
+            ) {
+                return
+            }
+            TelegramIndex.load(context)
+            val current = TelegramIndex.entries.firstOrNull {
+                it.key == entry.key
+            } ?: return
+            TelegramIndex.upsert(
+                context,
+                current.copy(
+                    chatId = chatId,
+                    originalMessageId = messageId,
+                    viaClient = true
+                )
+            )
+        } catch (e: Exception) {
+        }
+    }
+
     // Abre un vídeo cifrado WDF2 en streaming: pide a Telegram solo
     // la cabecera (44 bytes) para confirmar el formato y arranca el
     // servidor local que irá pidiendo los bloques necesarios.
@@ -459,10 +521,12 @@ object TelegramService {
         if (!useClient(context)) {
             throw Exception("Sesión de Telegram no iniciada: Ajustes → Telegram.")
         }
-        val messageId = entry.originalMessageId
+        entry.originalMessageId
             ?: throw Exception("La entrada no tiene mensaje de Telegram.")
-        val tdMessageId = if (entry.viaClient == false) messageId shl 20 else messageId
-        val handle = TdTelegram.openMessageFile(entry.chatId ?: 0L, tdMessageId)
+        val handle = TdTelegram.openMessageFile(
+            chatCandidates(context, entry), messageCandidates(entry)
+        )
+        rememberResolved(context, entry, handle.chatId, handle.messageId)
         val head = TdTelegram.downloadRange(
             handle, 0L, WdfCrypto.WDF2_HEADER_SIZE.toLong()
         )
@@ -497,11 +561,12 @@ object TelegramService {
         }
         val messageId = entry.originalMessageId
             ?: throw Exception("La entrada no tiene mensaje de Telegram.")
-        // Entradas del bot: su message_id es de la Bot API; en TDLib va
-        // desplazado <<20.
-        val tdMessageId = if (entry.viaClient == false) messageId shl 20 else messageId
-        val path = TdTelegram.downloadMessageFile(
-            entry.chatId ?: 0L, tdMessageId, onProgress
+        val (path, resolved) = TdTelegram.downloadMessageFile(
+            chatCandidates(context, entry), messageCandidates(entry),
+            onProgress
+        )
+        rememberResolved(
+            context, entry, resolved.chatId, resolved.messageId
         )
         val downloaded = File(path)
         if (!downloaded.isFile || downloaded.length() == 0L) {
@@ -540,10 +605,24 @@ object TelegramService {
             if (password.isEmpty()) {
                 throw Exception("Archivo cifrado sin contraseña en Ajustes → Telegram.")
             }
-            downloaded.inputStream().use { input ->
-                outFile.outputStream().use { out ->
-                    WdfCrypto.decryptStream(input, out, password)
+            try {
+                downloaded.inputStream().use { input ->
+                    outFile.outputStream().use { out ->
+                        WdfCrypto.decryptStream(input, out, password)
+                    }
                 }
+            } catch (e: javax.crypto.AEADBadTagException) {
+                outFile.delete()
+                val detail = "Descifrado fallido de «${entry.name}» " +
+                    "(${if (WdfCrypto.isWdf2(head)) "WDF2" else "WDF1"}, " +
+                    "descargados ${downloaded.length()} bytes, " +
+                    "chat ${resolved.chatId}, mensaje ${resolved.messageId})"
+                TelegramIndex.recordError(detail)
+                throw Exception(
+                    "No se pudo descifrar: contraseña de cifrado " +
+                        "incorrecta o archivo dañado en Telegram. " +
+                        "Comprueba la contraseña en Ajustes → Telegram."
+                )
             }
         } else {
             downloaded.inputStream().use { input ->
@@ -552,6 +631,43 @@ object TelegramService {
         }
         if (!outFile.isFile || outFile.length() == 0L) {
             throw Exception("Telegram: no se pudo preparar el archivo para abrirlo.")
+        }
+        // Lo abierto tiene que ser de verdad una imagen o un vídeo:
+        // si no decodifica, error claro con diagnóstico en el índice
+        // en vez de un visor en negro con mensaje genérico.
+        val looksValid = if (entry.isVideo) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(outFile.absolutePath)
+                retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_DURATION
+                ) != null
+            } catch (e: Exception) {
+                false
+            } finally {
+                try { retriever.release() } catch (e: Exception) { }
+            }
+        } else {
+            val bounds = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            BitmapFactory.decodeFile(outFile.absolutePath, bounds)
+            bounds.outWidth > 0 && bounds.outHeight > 0
+        }
+        if (!looksValid) {
+            TelegramIndex.recordError(
+                "«${entry.name}» descargado (${downloaded.length()} bytes, " +
+                    "cifrado=${WdfCrypto.isEncrypted(head)}) pero el " +
+                    "resultado (${outFile.length()} bytes) no es " +
+                    "${if (entry.isVideo) "un vídeo" else "una imagen"} " +
+                    "válido; chat ${resolved.chatId}, " +
+                    "mensaje ${resolved.messageId}"
+            )
+            throw Exception(
+                "El archivo de Telegram se descargó pero no es " +
+                    "${if (entry.isVideo) "un vídeo" else "una imagen"} " +
+                    "válido. Detalle en Ajustes → Telegram."
+            )
         }
         // Si la entrada no tenía preview, se crea ahora desde el
         // archivo ya descargado/descifrado y queda guardada en la app

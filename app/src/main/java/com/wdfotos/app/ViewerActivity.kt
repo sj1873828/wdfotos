@@ -16,7 +16,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -71,6 +70,9 @@ class ViewerActivity : Activity() {
         // Descarga entera una página de nube (compartir o reproductor
         // externo, donde la URI de streaming no sirve).
         var fullPageLoader: ((ViewerPage, (String?, String?) -> Unit) -> Unit)? = null
+        // Progreso de descarga de la página en curso, visible en el
+        // visor mientras llega de la nube.
+        var pageProgress: ((String) -> Unit)? = null
     }
 
     private lateinit var header: LinearLayout
@@ -157,15 +159,24 @@ class ViewerActivity : Activity() {
             texts,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         )
-        header.addView(Button(this).apply {
-            text = "ⓘ"
-            isAllCaps = false
+        // Información y compartir como iconos planos, sin fondo de
+        // botón, igual que la flecha de atrás.
+        header.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_info)
+            setColorFilter(Color.WHITE)
             contentDescription = getString(R.string.info)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+            isClickable = true
             setOnClickListener { toggleInfo() }
         })
-        header.addView(Button(this).apply {
-            text = getString(R.string.share)
-            isAllCaps = false
+        header.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_share)
+            setColorFilter(Color.WHITE)
+            contentDescription = getString(R.string.share)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+            isClickable = true
             setOnClickListener { shareCurrent() }
         })
         root.addView(header, FrameLayout.LayoutParams(
@@ -279,6 +290,14 @@ class ViewerActivity : Activity() {
                 }
             )
             statusText.visibility = View.VISIBLE
+            pageProgress = { text ->
+                runOnUiThread {
+                    if (token == loadToken) {
+                        statusText.text = text
+                        statusText.visibility = View.VISIBLE
+                    }
+                }
+            }
             val loader = pageLoader
             if (loader == null) {
                 statusText.text = getString(R.string.error_open)
@@ -387,17 +406,42 @@ class ViewerActivity : Activity() {
                 }
                 setOnErrorListener { _, what, extra ->
                     if (WdfStreamServer.isStreamUri(uri.toString())) {
-                        // Fallo de streaming (contraseña, rango que no
-                        // llega): se enseña el motivo sin rutas
-                        // internas; compartir sigue pudiendo descargar
-                        // el archivo entero.
+                        // Fallo de streaming: se descarga entero y se
+                        // reproduce desde el archivo, en vez de dejar
+                        // el vídeo sin abrir.
                         val reason = WdfStreamServer.lastError
-                            .ifEmpty { getString(R.string.error_open) }
-                        statusText.text = reason
+                        statusText.text =
+                            getString(R.string.tg_downloading) +
+                                if (reason.isNotEmpty()) {
+                                    "\n$reason"
+                                } else {
+                                    ""
+                                }
                         statusText.visibility = View.VISIBLE
-                        Toast.makeText(
-                            this@ViewerActivity, reason, Toast.LENGTH_LONG
-                        ).show()
+                        val loader = fullPageLoader
+                        if (loader != null && page.ref.isNotEmpty()) {
+                            loader(page) { loadedUri, error ->
+                                runOnUiThread {
+                                    if (token != loadToken) {
+                                        return@runOnUiThread
+                                    }
+                                    if (loadedUri != null) {
+                                        pages = pages.mapIndexed { i, p ->
+                                            if (i == index) {
+                                                p.copy(uri = loadedUri)
+                                            } else {
+                                                p
+                                            }
+                                        }
+                                        render()
+                                    } else {
+                                        statusText.text = error
+                                            ?: getString(R.string.error_open)
+                                        statusText.visibility = View.VISIBLE
+                                    }
+                                }
+                            }
+                        }
                         return@setOnErrorListener true
                     }
                     // Códec no soportado por el reproductor interno:
