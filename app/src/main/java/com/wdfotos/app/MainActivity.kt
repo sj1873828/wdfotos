@@ -915,6 +915,7 @@ class MainActivity : Activity() {
         }
         actions.addView(selectionAction(getString(R.string.share)) { shareSelected() })
         actions.addView(selectionAction(getString(R.string.encrypt)) { encryptSelected() })
+        actions.addView(selectionAction(getString(R.string.compress)) { compressSelected() })
         when (selKind) {
             0 -> {
                 actions.addView(selectionAction(getString(R.string.delete)) {
@@ -1092,6 +1093,185 @@ class MainActivity : Activity() {
             out
         }) { files ->
             shareUris(files.map { ShareProvider.uriFor(it) }, "application/octet-stream")
+        }
+    }
+
+
+    private fun compressSelected() {
+        val preset = ImageCompression.preset(this)
+        if (preset.isOriginal) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.compression)
+                .setMessage(R.string.compression_original_chosen)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.settings) { _, _ ->
+                    openCompressionSettings()
+                }
+                .show()
+            return
+        }
+        val localItems = if (selKind == 0) selectedLocalItems() else emptyList()
+        val cloudItems = if (selKind == 0) emptyList() else selCloud.values.toList()
+        val total = if (selKind == 0) localItems.size else cloudItems.size
+        val progress = AlertDialog.Builder(this)
+            .setTitle(R.string.compress)
+            .setMessage(getString(R.string.compression_progress, 0, total))
+            .setCancelable(false)
+            .create()
+        progress.show()
+        Executors.newSingleThreadExecutor().execute {
+            var doneImages = 0
+            var skippedVideos = 0
+            var noImprovement = 0
+            var failed = 0
+            var before = 0L
+            var after = 0L
+            val details = ArrayList<String>()
+            try {
+                if (selKind == 0) {
+                    localItems.forEachIndexed { index, item ->
+                        runOnUiThread {
+                            progress.setMessage(
+                                getString(R.string.compression_progress, index, total)
+                            )
+                        }
+                        if (item.isVideo) {
+                            skippedVideos++
+                        } else {
+                            try {
+                                val result = ImageCompression.compressToGallery(
+                                    this, item.name, item.sizeBytes,
+                                    { contentResolver.openInputStream(item.uri) },
+                                    preset
+                                )
+                                if (result == null) {
+                                    noImprovement++
+                                } else {
+                                    doneImages++
+                                    before += item.sizeBytes
+                                    after += result.sizeBytes
+                                    details.add(
+                                        item.name + ": " + formatSize(item.sizeBytes) +
+                                            " → " + formatSize(result.sizeBytes)
+                                    )
+                                }
+                            } catch (e: Exception) {
+                                failed++
+                            }
+                        }
+                    }
+                } else {
+                    val storage = selStorage
+                    cloudItems.forEachIndexed { index, item ->
+                        runOnUiThread {
+                            progress.setMessage(
+                                getString(R.string.compression_progress, index, total)
+                            )
+                        }
+                        val isVideo = item.telegram?.isVideo == true ||
+                            item.webdav?.isVideo == true
+                        if (isVideo) {
+                            skippedVideos++
+                        } else {
+                            try {
+                                val file = when {
+                                    item.telegram != null -> TelegramService.downloadEntry(
+                                        this, item.telegram
+                                    ) { _, _ -> }
+                                    item.webdav != null && storage != null ->
+                                        WebDavService.downloadEntry(
+                                            this, storage, item.webdav
+                                        )
+                                    else -> null
+                                } ?: throw Exception("Sin archivo")
+                                val name = item.telegram?.name
+                                    ?: item.webdav?.name ?: file.name
+                                val result = ImageCompression.compressToGallery(
+                                    this, name, file.length(),
+                                    { file.inputStream() }, preset
+                                )
+                                if (result == null) {
+                                    noImprovement++
+                                } else {
+                                    doneImages++
+                                    before += file.length()
+                                    after += result.sizeBytes
+                                    details.add(
+                                        name + ": " + formatSize(file.length()) +
+                                            " → " + formatSize(result.sizeBytes)
+                                    )
+                                }
+                            } catch (e: Exception) {
+                                failed++
+                            }
+                        }
+                    }
+                }
+                runOnUiThread {
+                    progress.dismiss()
+                    clearSelection()
+                    loadGallery()
+                    val summary = getString(
+                        R.string.compression_done, doneImages,
+                        formatSize(before), formatSize(after),
+                        skippedVideos, noImprovement, failed
+                    )
+                    AlertDialog.Builder(this)
+                        .setTitle(R.string.compress)
+                        .setMessage(
+                            summary + if (details.isEmpty()) "" else
+                                "\n\n" + details.take(12).joinToString("\n")
+                        )
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    progress.dismiss()
+                    toast(e.message ?: e.toString())
+                }
+            }
+        }
+    }
+
+    // Si el usuario lo activa en Ajustes, la subida usa copias
+    // comprimidas guardadas en Pictures/wdFotos; vídeos y originales
+    // locales no se tocan.
+    private fun prepareUploadItems(items: List<MediaItem>): List<MediaItem> {
+        val preset = ImageCompression.preset(this)
+        if (preset.isOriginal || !ImageCompression.applyToUpload(this)) return items
+        return items.map { item ->
+            if (item.isVideo) {
+                item
+            } else {
+                try {
+                    val result = ImageCompression.compressToGallery(
+                        this, item.name, item.sizeBytes,
+                        { contentResolver.openInputStream(item.uri) }, preset
+                    )
+                    if (result == null) {
+                        item
+                    } else {
+                        MediaItem(
+                            id = try {
+                                android.content.ContentUris.parseId(result.uri)
+                            } catch (e: Exception) {
+                                -System.currentTimeMillis()
+                            },
+                            uri = result.uri,
+                            name = result.name,
+                            isVideo = false,
+                            dateAdded = System.currentTimeMillis() / 1000,
+                            sizeBytes = result.sizeBytes,
+                            durationMs = 0,
+                            mimeType = preset.mimeType,
+                            bucket = "wdFotos"
+                        )
+                    }
+                } catch (e: Exception) {
+                    item
+                }
+            }
         }
     }
 
@@ -2351,6 +2531,10 @@ class MainActivity : Activity() {
                 accentLabel(prefs.getString("accentColor", "turquoise") ?: "turquoise")
             ) { chooseAccent() })
             column.addView(listRow(
+                R.drawable.ic_gallery, getString(R.string.compression),
+                compressionSummary()
+            ) { openCompressionSettings() })
+            column.addView(listRow(
                 R.drawable.ic_bell, getString(R.string.notifications),
                 getString(R.string.notifications_desc)
             ))
@@ -2463,6 +2647,142 @@ class MainActivity : Activity() {
                 prefs.edit().putString("accentColor", values[which]).apply()
                 dialog.dismiss()
                 recreate()
+            }
+            .show()
+    }
+
+
+    private fun compressionSummary(): String {
+        val preset = ImageCompression.preset(this)
+        return when (preset.mode) {
+            "original" -> getString(R.string.compression_original)
+            "medium" -> getString(R.string.compression_medium)
+            "custom" -> getString(
+                R.string.compression_custom_summary,
+                preset.maxSide, preset.quality, preset.format.uppercase(Locale.US)
+            )
+            else -> getString(R.string.compression_high)
+        }
+    }
+
+    private fun openCompressionSettings() {
+        openOverlay(getString(R.string.compression)) { column ->
+            column.addView(text(
+                getString(R.string.compression_explanation), 14f, C.onVariant
+            ).apply { setPadding(dp(20), dp(8), dp(20), dp(12)) })
+            val modes = listOf(
+                "original" to R.string.compression_original,
+                "high" to R.string.compression_high,
+                "medium" to R.string.compression_medium,
+                "custom" to R.string.compression_custom
+            )
+            val current = ImageCompression.preset(this).mode
+            modes.forEach { (mode, label) ->
+                column.addView(listRow(
+                    if (mode == current) R.drawable.ic_check else R.drawable.ic_gallery,
+                    getString(label),
+                    when (mode) {
+                        "original" -> getString(R.string.compression_original_desc)
+                        "high" -> getString(R.string.compression_high_desc)
+                        "medium" -> getString(R.string.compression_medium_desc)
+                        else -> compressionSummary()
+                    }
+                ) {
+                    prefs.edit().putString("compressionMode", mode).apply()
+                    openCompressionSettings()
+                })
+            }
+            val preset = ImageCompression.preset(this)
+            if (preset.mode == "custom") {
+                column.addView(listRow(
+                    R.drawable.ic_gallery,
+                    getString(R.string.compression_max_side),
+                    preset.maxSide.toString() + " px"
+                ) { chooseCompressionNumber(true) })
+                column.addView(listRow(
+                    R.drawable.ic_gallery,
+                    getString(R.string.compression_quality),
+                    preset.quality.toString()
+                ) { chooseCompressionNumber(false) })
+                column.addView(listRow(
+                    R.drawable.ic_gallery,
+                    getString(R.string.compression_format),
+                    preset.format.uppercase(Locale.US)
+                ) { chooseCompressionFormat() })
+            }
+            column.addView(listRow(
+                if (ImageCompression.applyToUpload(this)) {
+                    R.drawable.ic_check
+                } else {
+                    R.drawable.ic_cloud
+                },
+                getString(R.string.compression_upload),
+                getString(
+                    if (ImageCompression.applyToUpload(this)) {
+                        R.string.compression_upload_on
+                    } else {
+                        R.string.compression_upload_off
+                    }
+                )
+            ) {
+                prefs.edit().putBoolean(
+                    "compressionUpload", !ImageCompression.applyToUpload(this)
+                ).apply()
+                openCompressionSettings()
+            })
+        }
+    }
+
+    private fun chooseCompressionNumber(maxSide: Boolean) {
+        val preset = ImageCompression.preset(this)
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(
+                if (maxSide) preset.maxSide.toString() else preset.quality.toString()
+            )
+            setSelection(text.length)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(
+                if (maxSide) R.string.compression_max_side
+                else R.string.compression_quality
+            )
+            .setMessage(
+                if (maxSide) R.string.compression_max_side_desc
+                else R.string.compression_quality_desc
+            )
+            .setView(input)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton("OK") { _, _ ->
+                val value = input.text.toString().toIntOrNull()
+                if (value != null) {
+                    if (maxSide) {
+                        prefs.edit().putInt(
+                            "compressionMaxSide", value.coerceIn(320, 12000)
+                        ).apply()
+                    } else {
+                        prefs.edit().putInt(
+                            "compressionQuality", value.coerceIn(1, 100)
+                        ).apply()
+                    }
+                    openCompressionSettings()
+                }
+            }
+            .show()
+    }
+
+    private fun chooseCompressionFormat() {
+        val values = arrayOf("jpeg", "webp")
+        val labels = arrayOf("JPEG", "WebP")
+        val current = values.indexOf(
+            ImageCompression.preset(this).format
+        ).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.compression_format)
+            .setSingleChoiceItems(labels, current) { dialog, which ->
+                prefs.edit().putString("compressionFormat", values[which]).apply()
+                dialog.dismiss()
+                openCompressionSettings()
             }
             .show()
     }
@@ -3291,7 +3611,8 @@ class MainActivity : Activity() {
         progress.show()
         Executors.newSingleThreadExecutor().execute {
             try {
-                val result = TelegramService.uploadItems(this, items, onlyNew) {
+                val uploadItems = prepareUploadItems(items)
+                val result = TelegramService.uploadItems(this, uploadItems, onlyNew) {
                         done, total, _ ->
                     runOnUiThread {
                         progress.setMessage(
@@ -3944,8 +4265,9 @@ class MainActivity : Activity() {
         progress.show()
         Executors.newSingleThreadExecutor().execute {
             try {
+                val uploadItems = prepareUploadItems(items)
                 val result = WebDavService.uploadItems(
-                    this, storage, items, onlyNew
+                    this, storage, uploadItems, onlyNew
                 ) { done, total ->
                     runOnUiThread {
                         progress.setMessage(

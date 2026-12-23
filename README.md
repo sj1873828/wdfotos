@@ -200,6 +200,19 @@ como descarga pública `apk-latest`. En local: JDK 17 y
   comprueba que el archivo descargado existe, se borra la copia local
   caducada y se vuelve a descargar, el visor decodifica el archivo
   local directamente y los errores ya no muestran rutas internas.
+- 0.7.4: compresión de imágenes desde selección/multiselección
+  (Local, Inicio, álbumes, Nube Telegram/WebDAV y Sincronizar) con
+  opción «Comprimir» en la hoja de acciones. Ajustes → Compresión
+  de imágenes explica cómo comprime y permite elegir Original sin
+  comprimir, Alta (lado mayor 2560 px, JPEG calidad 90), Media
+  (1920 px, calidad 85) o Personalizada (lado mayor, calidad y
+  formato JPEG/WebP). Crea copias nuevas en `Pictures/wdFotos` sin
+  borrar ni cambiar originales, respeta la orientación EXIF, no
+  guarda copias que no salgan más pequeñas, muestra progreso y
+  resumen antes/después por archivo y total, y omite vídeos con
+  aviso en el resumen. Interruptor opcional «Comprimir también al
+  subir» para Telegram/WebDAV: crea la copia comprimida y sube esa,
+  dejando el original local intacto.
 - 0.7.3: vídeo de Telegram que el índice trataba como imagen
   (sin MIME ni extensión, p. ej. reconstruido) ya se detecta por
   cabecera WDF2 y por magic bytes tras descifrar, se corrige el

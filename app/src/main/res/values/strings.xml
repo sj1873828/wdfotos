@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">wdFotos</string>
-    <string name="version_label">Versión 0.7.3 · Kotlin</string>
+    <string name="version_label">Versión 0.7.4 · Kotlin</string>
     <string name="tab_home">Inicio</string>
     <string name="tab_local">Local</string>
     <string name="tab_cloud">Nube</string>
@@ -219,4 +219,29 @@
     <string name="rescan_working">Rescaneando…</string>
     <string name="rescan_progress">Rescaneando %1$d de %2$d</string>
     <string name="rescan_webdav_done">Rescaneado: %1$d archivos, %2$d previews creadas, %3$d vídeos grandes omitidos sin descargar enteros, %4$d fallos.</string>
+    <string name="compress">Comprimir</string>
+    <string name="compression">Compresión de imágenes</string>
+    <string name="compression_explanation">Comprimir crea una copia nueva en Pictures/wdFotos y no borra ni cambia el original. Se reduce el lado mayor de la imagen y se vuelve a guardar con la calidad elegida: una foto de 4 MB suele quedar mucho más pequeña, con una pérdida visual mínima en Alta. Solo se comprimen imágenes; los vídeos seleccionados se omiten. Si la copia no saliera más pequeña, no se guarda.</string>
+    <string name="compression_original">Original · sin comprimir</string>
+    <string name="compression_original_desc">No se reduce ni se vuelve a guardar la imagen.</string>
+    <string name="compression_original_chosen">Has elegido Original · sin comprimir. Elige Alta, Media o Personalizada en Ajustes → Compresión de imágenes para poder comprimir.</string>
+    <string name="compression_high">Alta · 2560 px · calidad 90</string>
+    <string name="compression_high_desc">Recomendada: lado mayor de 2560 px, JPEG calidad 90.</string>
+    <string name="compression_medium">Media · 1920 px · calidad 85</string>
+    <string name="compression_medium_desc">Más pequeña: lado mayor de 1920 px, JPEG calidad 85.</string>
+    <string name="compression_custom">Personalizada</string>
+    <string name="compression_custom_summary">Personalizada · %1$d px · calidad %2$d · %3$s</string>
+    <string name="compression_max_side">Lado mayor</string>
+    <string name="compression_max_side_desc">Píxeles del lado mayor, entre 320 y 12000. La imagen nunca se agranda.</string>
+    <string name="compression_quality">Calidad</string>
+    <string name="compression_quality_desc">Calidad JPEG/WebP entre 1 y 100. Más alta, más tamaño y menos pérdida.</string>
+    <string name="compression_format">Formato</string>
+    <string name="compression_upload">Comprimir también al subir</string>
+    <string name="compression_upload_on">Activado: al subir a Telegram o WebDAV se crea y se sube la copia comprimida; el original local queda intacto.</string>
+    <string name="compression_upload_off">Desactivado: las subidas usan el archivo original. Toca para activarlo.</string>
+    <string name="compression_progress">Comprimiendo %1$d/%2$d…</string>
+    <string name="compression_done">Copias comprimidas creadas: %1$d en Pictures/wdFotos.
+Antes: %2$s → Después: %3$s
+Vídeos omitidos: %4$d · Sin mejora de tamaño: %5$d · Fallos: %6$d
+Los originales no se han borrado ni cambiado.</string>
 </resources>
