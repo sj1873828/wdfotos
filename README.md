@@ -200,6 +200,11 @@ como descarga pública `apk-latest`. En local: JDK 17 y
   comprueba que el archivo descargado existe, se borra la copia local
   caducada y se vuelve a descargar, el visor decodifica el archivo
   local directamente y los errores ya no muestran rutas internas.
+- 0.7.6: Editar y Redimensionar corregidos en selección (Local y
+  Nube) y en el visor de imagen: menú de tres puntos verticales
+  arriba a la derecha con Editar y Redimensionar, e iconos arriba
+  para rotar a la derecha, a la izquierda y 180 grados, guardando
+  copia nueva en Pictures/wdFotos sin pisar el original.
 - 0.7.5: editor de imágenes y tres acciones nuevas de selección.
   Al seleccionar una imagen (hoja de acciones en Inicio, Local, Nube
   Telegram/WebDAV y álbumes, y también en el menú de pulsación larga)

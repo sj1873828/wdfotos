@@ -932,7 +932,8 @@ class MainActivity : Activity() {
     }
 
     private fun selectedLocalItems(): List<MediaItem> =
-        allItems.filter { selLocal.contains(it.id) }
+        (selScopeLocal + allItems).distinctBy { it.id }
+            .filter { selLocal.contains(it.id) }
 
     private fun selectionAction(label: String, onClick: () -> Unit): View =
         TextView(this).apply {
@@ -943,6 +944,7 @@ class MainActivity : Activity() {
             background = rounded(C.primaryContainer, 18)
             setPadding(dp(14), dp(9), dp(14), dp(9))
             isClickable = true
+            isFocusable = true
             setOnClickListener { onClick() }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1362,8 +1364,11 @@ class MainActivity : Activity() {
                 toast(getString(R.string.action_video_not_image))
                 return
             }
-            clearSelection()
-            action(item.uri, item.name, item.mimeType, item.uri, true)
+            try {
+                action(item.uri, item.name, item.mimeType, item.uri, true)
+            } catch (e: Exception) {
+                toast(e.message ?: getString(R.string.editor_open_error))
+            }
             return
         }
         val storage = selStorage
@@ -1379,7 +1384,6 @@ class MainActivity : Activity() {
         }
         val name = item.telegram?.name ?: item.webdav?.name ?: ""
         val mime = item.telegram?.mimeType ?: item.webdav?.mimeType ?: "image/*"
-        clearSelection()
         val progress = AlertDialog.Builder(this)
             .setTitle(name)
             .setMessage(
@@ -1424,10 +1428,14 @@ class MainActivity : Activity() {
                 }
                 runOnUiThread {
                     progress.dismiss()
-                    action(
-                        Uri.fromFile(file), name, mime,
-                        ShareProvider.uriFor(file), false
-                    )
+                    try {
+                        action(
+                            Uri.fromFile(file), name, mime,
+                            ShareProvider.uriFor(file), false
+                        )
+                    } catch (e: Exception) {
+                        toast(e.message ?: getString(R.string.editor_open_error))
+                    }
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -1439,14 +1447,19 @@ class MainActivity : Activity() {
     }
 
     private fun launchEditor(uri: Uri, name: String, mime: String) {
-        startActivityForResult(
-            Intent(this, ImageEditorActivity::class.java).apply {
-                putExtra(ImageEditorActivity.EXTRA_URI, uri.toString())
-                putExtra(ImageEditorActivity.EXTRA_NAME, name)
-                putExtra(ImageEditorActivity.EXTRA_MIME, mime)
-            },
-            90
-        )
+        try {
+            startActivityForResult(
+                Intent(this, ImageEditorActivity::class.java).apply {
+                    putExtra(ImageEditorActivity.EXTRA_URI, uri.toString())
+                    putExtra(ImageEditorActivity.EXTRA_NAME, name)
+                    putExtra(ImageEditorActivity.EXTRA_MIME, mime)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                },
+                90
+            )
+        } catch (e: Exception) {
+            toast(getString(R.string.editor_open_error) + " " + (e.message ?: ""))
+        }
     }
 
     private fun copyToClipboard(uri: Uri, name: String) {
@@ -4582,24 +4595,28 @@ class MainActivity : Activity() {
                         encryptSelected()
                     }
                     6 -> {
+                        clearSelection()
                         startCloudSelection(storage, item, siblings)
                         withSingleSelectedImage { uri, name, mime, _, _ ->
                             launchEditor(uri, name, mime)
                         }
                     }
                     7 -> {
+                        clearSelection()
                         startCloudSelection(storage, item, siblings)
                         withSingleSelectedImage { _, name, _, copyUri, _ ->
                             copyToClipboard(copyUri, name)
                         }
                     }
                     8 -> {
+                        clearSelection()
                         startCloudSelection(storage, item, siblings)
                         withSingleSelectedImage { uri, name, _, _, isLocal ->
                             showOnMap(uri, name, isLocal)
                         }
                     }
                     9 -> {
+                        clearSelection()
                         startCloudSelection(storage, item, siblings)
                         withSingleSelectedImage { uri, name, mime, _, _ ->
                             resizeDialog(uri, name, mime)

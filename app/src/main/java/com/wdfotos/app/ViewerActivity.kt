@@ -1,11 +1,13 @@
 package com.wdfotos.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
+import android.text.InputType
 import android.graphics.PointF
 import android.net.Uri
 import android.os.Bundle
@@ -20,7 +22,9 @@ import android.view.WindowInsetsController
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.EditText
 import android.widget.MediaController
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -161,6 +165,25 @@ class ViewerActivity : Activity() {
             texts,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         )
+        // Rotar a la izquierda, a la derecha y 180 grados, iconos
+        // planos arriba; guardan copia nueva sin pisar el original.
+        header.addView(headerIcon(R.drawable.ic_rotate_left, R.string.rotate_left) {
+            rotateCurrent(-90)
+        })
+        header.addView(headerIcon(R.drawable.ic_rotate_right, R.string.rotate_right) {
+            rotateCurrent(90)
+        })
+        header.addView(TextView(this).apply {
+            text = "180°"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            contentDescription = getString(R.string.rotate_180)
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { rotateCurrent(180) }
+        })
         // Información y compartir como iconos planos, sin fondo de
         // botón, igual que la flecha de atrás.
         header.addView(ImageView(this).apply {
@@ -180,6 +203,11 @@ class ViewerActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
             isClickable = true
             setOnClickListener { shareCurrent() }
+        })
+        // Tres puntos verticales arriba a la derecha: Editar y
+        // Redimensionar la imagen que se está viendo.
+        header.addView(headerIcon(R.drawable.ic_more_vert, R.string.more_options) { anchor ->
+            showOverflowMenu(anchor)
         })
         root.addView(header, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -358,6 +386,376 @@ class ViewerActivity : Activity() {
             setTextColor(Color.WHITE)
             setPadding(dp(20), dp(16), dp(20), dp(20))
         })
+    }
+
+    private fun headerIcon(
+        icon: Int, descriptionRes: Int, onClick: (View) -> Unit
+    ): ImageView = ImageView(this).apply {
+        setImageResource(icon)
+        setColorFilter(Color.WHITE)
+        contentDescription = getString(descriptionRes)
+        setPadding(dp(10), dp(10), dp(10), dp(10))
+        layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { onClick(this) }
+    }
+
+    private fun showOverflowMenu(anchor: View) {
+        PopupMenu(this, anchor).apply {
+            menu.add(0, 1, 0, R.string.edit)
+            menu.add(0, 2, 1, R.string.resize)
+            setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    1 -> withCurrentImageFile { uri, page ->
+                        try {
+                            startActivityForResult(
+                                Intent(
+                                    this@ViewerActivity,
+                                    ImageEditorActivity::class.java
+                                ).apply {
+                                    putExtra(
+                                        ImageEditorActivity.EXTRA_URI,
+                                        uri.toString()
+                                    )
+                                    putExtra(
+                                        ImageEditorActivity.EXTRA_NAME, page.name
+                                    )
+                                    putExtra(
+                                        ImageEditorActivity.EXTRA_MIME, page.mime
+                                    )
+                                    addFlags(
+                                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                    )
+                                },
+                                90
+                            )
+                        } catch (e: Exception) {
+                            Toast.makeText(
+                                this@ViewerActivity,
+                                getString(R.string.editor_open_error) + " " +
+                                    (e.message ?: ""),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                    2 -> withCurrentImageFile { uri, page ->
+                        resizeCurrent(uri, page)
+                    }
+                }
+                true
+            }
+            show()
+        }
+    }
+
+    // URI local de la imagen actual; en Nube descarga/descifra
+    // primero con progreso visible. Vídeos: aviso claro.
+    private fun withCurrentImageFile(action: (Uri, ViewerPage) -> Unit) {
+        val page = currentPages().getOrNull(index) ?: return
+        if (page.isVideo || page.mime.startsWith("video/")) {
+            Toast.makeText(
+                this, R.string.action_video_not_image, Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val uriText = page.uri
+        if (!uriText.isNullOrEmpty() &&
+            !WdfStreamServer.isStreamUri(uriText)
+        ) {
+            action(Uri.parse(uriText), page)
+            return
+        }
+        val loader = fullPageLoader ?: pageLoader
+        if (loader == null) {
+            Toast.makeText(this, R.string.error_open, Toast.LENGTH_LONG).show()
+            return
+        }
+        statusText.text = getString(
+            if (page.cloud == "Telegram") R.string.tg_downloading
+            else R.string.webdav_downloading
+        )
+        statusText.visibility = View.VISIBLE
+        loader(page) { loadedUri, error ->
+            runOnUiThread {
+                statusText.visibility = View.GONE
+                if (loadedUri != null) {
+                    pages = pages.mapIndexed { i, p ->
+                        if (i == index) p.copy(uri = loadedUri) else p
+                    }
+                    action(Uri.parse(loadedUri), page)
+                } else {
+                    Toast.makeText(
+                        this,
+                        error ?: getString(R.string.error_open),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun rotateCurrent(degrees: Int) {
+        withCurrentImageFile { uri, page ->
+            statusText.text = getString(R.string.resize_working)
+            statusText.visibility = View.VISIBLE
+            Executors.newSingleThreadExecutor().execute {
+                try {
+                    val source = ImageEditSupport.decodeOriented(
+                        { contentResolver.openInputStream(uri) }, 8192
+                    ) ?: throw Exception(getString(R.string.editor_open_error))
+                    val matrix = Matrix().apply { postRotate(degrees.toFloat()) }
+                    val rotated = android.graphics.Bitmap.createBitmap(
+                        source, 0, 0, source.width, source.height, matrix, true
+                    )
+                    if (rotated !== source) source.recycle()
+                    val preferPng = page.mime == "image/png" ||
+                        page.name.lowercase().endsWith(".png")
+                    val suffix = when (degrees) {
+                        90 -> "girada_derecha"
+                        -90 -> "girada_izquierda"
+                        else -> "girada_180"
+                    }
+                    val saved = try {
+                        ImageEditSupport.saveCopy(
+                            this, page.name, suffix, rotated, preferPng
+                        )
+                    } finally {
+                        rotated.recycle()
+                    }
+                    runOnUiThread {
+                        statusText.visibility = View.GONE
+                        pages = pages.mapIndexed { i, p ->
+                            if (i == index) {
+                                p.copy(
+                                    uri = saved.uri.toString(),
+                                    name = saved.name,
+                                    size = saved.sizeBytes,
+                                    mime = saved.mimeType
+                                )
+                            } else {
+                                p
+                            }
+                        }
+                        Toast.makeText(
+                            this, R.string.rotated_saved, Toast.LENGTH_LONG
+                        ).show()
+                        render()
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        statusText.visibility = View.GONE
+                        Toast.makeText(
+                            this,
+                            e.message ?: getString(R.string.editor_open_error),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun resizeCurrent(uri: Uri, page: ViewerPage) {
+        statusText.text = getString(R.string.editor_loading)
+        statusText.visibility = View.VISIBLE
+        Executors.newSingleThreadExecutor().execute {
+            val size = try {
+                ImageEditSupport.orientedSize {
+                    contentResolver.openInputStream(uri)
+                }
+            } catch (e: Exception) {
+                null
+            }
+            runOnUiThread {
+                statusText.visibility = View.GONE
+                if (size == null) {
+                    Toast.makeText(
+                        this, R.string.editor_open_error, Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    showResizeDialog(uri, page, size.first, size.second)
+                }
+            }
+        }
+    }
+
+    private fun showResizeDialog(
+        uri: Uri, page: ViewerPage, srcW: Int, srcH: Int
+    ) {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        column.addView(TextView(this).apply {
+            text = getString(R.string.resize_current, srcW, srcH)
+            textSize = 14f
+        })
+        fun field(labelRes: Int, initial: String): EditText {
+            column.addView(TextView(this).apply {
+                text = getString(labelRes)
+                textSize = 13f
+                setPadding(0, dp(12), 0, 0)
+            })
+            val edit = EditText(this).apply {
+                setText(initial)
+                inputType = InputType.TYPE_CLASS_NUMBER
+                selectAll()
+            }
+            column.addView(edit)
+            return edit
+        }
+        val widthField = field(R.string.resize_width, srcW.toString())
+        val heightField = field(R.string.resize_height, srcH.toString())
+        val percentField = field(R.string.resize_percent, "100")
+        var updating = false
+        fun setFields(width: Int, height: Int, percent: Int) {
+            updating = true
+            widthField.setText(width.toString())
+            heightField.setText(height.toString())
+            percentField.setText(percent.toString())
+            updating = false
+        }
+        fun watcher(onChange: (Int) -> Unit) =
+            object : android.text.TextWatcher {
+                override fun beforeTextChanged(
+                    s: CharSequence?, a: Int, b: Int, c: Int
+                ) {}
+                override fun onTextChanged(
+                    s: CharSequence?, a: Int, b: Int, c: Int
+                ) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    if (!updating) {
+                        s?.toString()?.toIntOrNull()?.let(onChange)
+                    }
+                }
+            }
+        widthField.addTextChangedListener(watcher { width ->
+            if (width > 0) {
+                val percent = width * 100 / srcW
+                setFields(width, max(1, srcH * percent / 100), percent)
+            }
+        })
+        heightField.addTextChangedListener(watcher { height ->
+            if (height > 0) {
+                val percent = height * 100 / srcH
+                setFields(max(1, srcW * percent / 100), height, percent)
+            }
+        })
+        percentField.addTextChangedListener(watcher { percent ->
+            if (percent > 0) {
+                setFields(
+                    max(1, srcW * percent / 100),
+                    max(1, srcH * percent / 100),
+                    percent
+                )
+            }
+        })
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.resize_title)
+            .setView(ScrollView(this).apply { addView(column) })
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.resize_save_copy, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener {
+                    val width = widthField.text.toString().toIntOrNull() ?: 0
+                    val height =
+                        heightField.text.toString().toIntOrNull() ?: 0
+                    if (width !in 1..12000 || height !in 1..12000 ||
+                        width.toLong() * height.toLong() > 50_000_000L
+                    ) {
+                        Toast.makeText(
+                            this, R.string.resize_invalid, Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnClickListener
+                    }
+                    dialog.dismiss()
+                    runResize(uri, page, width, height)
+                }
+        }
+        dialog.show()
+    }
+
+    private fun runResize(uri: Uri, page: ViewerPage, width: Int, height: Int) {
+        statusText.text = getString(R.string.resize_working)
+        statusText.visibility = View.VISIBLE
+        Executors.newSingleThreadExecutor().execute {
+            try {
+                val bitmap = ImageEditSupport.decodeForResize(
+                    { contentResolver.openInputStream(uri) }, width, height
+                ) ?: throw Exception(getString(R.string.editor_open_error))
+                val preferPng = page.mime == "image/png" ||
+                    page.name.lowercase().endsWith(".png")
+                val saved = try {
+                    ImageEditSupport.saveCopy(
+                        this, page.name,
+                        "redimensionada_${width}x$height", bitmap, preferPng
+                    )
+                } finally {
+                    bitmap.recycle()
+                }
+                runOnUiThread {
+                    statusText.visibility = View.GONE
+                    pages = pages.mapIndexed { i, p ->
+                        if (i == index) {
+                            p.copy(
+                                uri = saved.uri.toString(),
+                                name = saved.name,
+                                size = saved.sizeBytes,
+                                mime = saved.mimeType
+                            )
+                        } else {
+                            p
+                        }
+                    }
+                    Toast.makeText(
+                        this, R.string.resize_done_title, Toast.LENGTH_LONG
+                    ).show()
+                    render()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    statusText.visibility = View.GONE
+                    Toast.makeText(
+                        this,
+                        e.message ?: getString(R.string.editor_open_error),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    override fun onActivityResult(
+        requestCode: Int, resultCode: Int, data: Intent?
+    ) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 90 && resultCode == RESULT_OK && data != null) {
+            val savedUri = data.getStringExtra(ImageEditorActivity.RESULT_URI)
+            if (savedUri != null) {
+                pages = pages.mapIndexed { i, p ->
+                    if (i == index) {
+                        p.copy(
+                            uri = savedUri,
+                            name = data.getStringExtra(
+                                ImageEditorActivity.RESULT_NAME
+                            ) ?: p.name,
+                            size = data.getLongExtra(
+                                ImageEditorActivity.RESULT_SIZE, p.size
+                            ),
+                            mime = data.getStringExtra(
+                                ImageEditorActivity.RESULT_MIME
+                            ) ?: p.mime
+                        )
+                    } else {
+                        p
+                    }
+                }
+                render()
+            }
+        }
     }
 
     private fun toggleInfo() {
