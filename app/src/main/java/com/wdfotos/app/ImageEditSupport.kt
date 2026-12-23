@@ -130,8 +130,8 @@ object ImageEditSupport {
     fun exifLatLong(open: () -> InputStream?): Pair<Double, Double>? {
         return try {
             val exif = open()?.use { ExifInterface(it) } ?: return null
-            val latLong = exif.latLong ?: return null
-            if (latLong.size < 2) return null
+            val latLong = FloatArray(2)
+            if (!exif.getLatLong(latLong)) return null
             val lat = latLong[0].toDouble()
             val lon = latLong[1].toDouble()
             if (lat !in -90.0..90.0 || lon !in -180.0..180.0) return null
