@@ -200,6 +200,42 @@ como descarga pública `apk-latest`. En local: JDK 17 y
   comprueba que el archivo descargado existe, se borra la copia local
   caducada y se vuelve a descargar, el visor decodifica el archivo
   local directamente y los errores ya no muestran rutas internas.
+- 0.7.5: editor de imágenes y tres acciones nuevas de selección.
+  Al seleccionar una imagen (hoja de acciones en Inicio, Local, Nube
+  Telegram/WebDAV y álbumes, y también en el menú de pulsación larga)
+  aparecen «Editar», «Copiar», «Mostrar en el mapa» y
+  «Redimensionar»; en Nube primero se descarga y descifra con
+  progreso, y con vídeos o varias imágenes seleccionadas la app lo
+  avisa en vez de fallar. El editor es pantalla completa con el tema
+  y el acento de wdFotos y D-pad básico en Android TV, con las
+  acciones primarias Filtros, Recortar/Girar y Dibujar: filtros
+  Original, Blanco y negro, Sepia e Invertir, ajustes de brillo,
+  contraste y saturación con vista previa, recorte Libre/1:1/4:3/16:9
+  con marco arrastrable (esquinas y mover) o centrado, girar 90°,
+  voltear horizontal/vertical, dibujar con colores y grosor,
+  deshacer trazo, limpiar y deshacer cambios. Guardar crea una copia
+  nueva en `Pictures/wdFotos` sin pisar el original, muestra resumen
+  con los cambios aplicados y ofrece subir la copia a la nube
+  seleccionada o a Telegram. «Copiar» pone la imagen en el
+  portapapeles para pegarla en otra aplicación. «Mostrar en el mapa»
+  lee las coordenadas GPS del EXIF (pidiendo el permiso de ubicación
+  de las fotos en local, porque Android las oculta sin él) y abre la
+  aplicación de mapas con `geo:`; si la imagen no lleva GPS, lo dice
+  claramente. «Redimensionar» permite ancho, alto y porcentaje
+  sincronizados (con proporción opcional y atajos 25/50/75/100/200 %)
+  y guarda una copia nueva en `Pictures/wdFotos` sin tocar el
+  original, con resumen y opción de subirla. Las copias editadas y
+  redimensionadas se vuelven a codificar (JPEG calidad 92 o PNG si el
+  origen era PNG) y no conservan el EXIF de ubicación del original.
+
+  Inspiración y licencia del editor: la disposición del editor
+  (acciones primarias Filtros, Recortar/Girar y Dibujar abajo y
+  guardar como copia) está inspirada en el editor de
+  wdgallery-android, de uGeek, publicado bajo licencia GPL-3.0. No
+  se ha copiado código ni recursos de ese proyecto ni se han añadido
+  librerías de edición: el editor de wdFotos es una reimplementación
+  propia con Views/Canvas de Android, con el tema, el acento y el
+  modo TV de wdFotos.
 - 0.7.4: compresión de imágenes desde selección/multiselección
   (Local, Inicio, álbumes, Nube Telegram/WebDAV y Sincronizar) con
   opción «Comprimir» en la hoja de acciones. Ajustes → Compresión

@@ -3,6 +3,9 @@ package com.wdfotos.app
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -16,7 +19,9 @@ import android.os.Build
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -153,6 +158,8 @@ class MainActivity : Activity() {
     private var selScopeLocal: List<MediaItem> = emptyList()
     private var selScopeCloud: List<CloudItem> = emptyList()
     private var pendingTelegramDelete: List<TelegramEntry> = emptyList()
+    private var pendingMapUri: Uri? = null
+    private var pendingMapName: String = ""
     private var autoSyncChecked = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -208,6 +215,20 @@ class MainActivity : Activity() {
         requestCode: Int, permissions: Array<out String>, grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 91) {
+            val uri = pendingMapUri
+            val name = pendingMapName
+            pendingMapUri = null
+            pendingMapName = ""
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED &&
+                uri != null
+            ) {
+                showOnMap(uri, name, isLocal = true)
+            } else {
+                toast(getString(R.string.map_no_gps_permission))
+            }
+            return
+        }
         if (hasPermission()) loadGallery() else showTab(tab)
     }
 
@@ -239,6 +260,44 @@ class MainActivity : Activity() {
                 loadGallery()
             } else {
                 toast(getString(R.string.swipe_delete_cancelled))
+            }
+            return
+        }
+        if (requestCode == 90) {
+            if (resultCode == RESULT_OK && data != null) {
+                val savedUri = data.getStringExtra(ImageEditorActivity.RESULT_URI)
+                if (savedUri != null) {
+                    loadGallery()
+                    val upload = data.getStringExtra(ImageEditorActivity.RESULT_UPLOAD)
+                    if (upload == ImageEditorActivity.UPLOAD_SELECTED ||
+                        upload == ImageEditorActivity.UPLOAD_TELEGRAM
+                    ) {
+                        val item = MediaItem(
+                            id = try {
+                                android.content.ContentUris.parseId(Uri.parse(savedUri))
+                            } catch (e: Exception) {
+                                -System.currentTimeMillis()
+                            },
+                            uri = Uri.parse(savedUri),
+                            name = data.getStringExtra(ImageEditorActivity.RESULT_NAME) ?: "",
+                            isVideo = false,
+                            dateAdded = System.currentTimeMillis() / 1000,
+                            sizeBytes = data.getLongExtra(
+                                ImageEditorActivity.RESULT_SIZE, 0L
+                            ),
+                            durationMs = 0,
+                            mimeType = data.getStringExtra(
+                                ImageEditorActivity.RESULT_MIME
+                            ) ?: "image/jpeg",
+                            bucket = "wdFotos"
+                        )
+                        if (upload == ImageEditorActivity.UPLOAD_TELEGRAM) {
+                            uploadToTelegram(listOf(item), onlyNew = false)
+                        } else {
+                            uploadToSelectedCloud(listOf(item), onlyNew = false)
+                        }
+                    }
+                }
             }
             return
         }
@@ -706,17 +765,33 @@ class MainActivity : Activity() {
             menu.add(0, 1, 1, if (pinned) R.string.unpin else R.string.pin)
             menu.add(0, 2, 2, R.string.add_to_album)
             menu.add(0, 3, 3, R.string.share)
-            menu.add(0, 6, 4, R.string.encrypt)
-            menu.add(0, 5, 5, R.string.upload_cloud)
-            menu.add(0, 4, 6, R.string.upload_telegram)
-            menu.add(0, 7, 7, R.string.delete_device)
-            menu.add(0, 8, 8, R.string.delete_also_telegram)
+            menu.add(0, 11, 4, R.string.edit)
+            menu.add(0, 12, 5, R.string.copy_clipboard)
+            menu.add(0, 13, 6, R.string.show_on_map)
+            menu.add(0, 14, 7, R.string.resize)
+            menu.add(0, 6, 8, R.string.encrypt)
+            menu.add(0, 5, 9, R.string.upload_cloud)
+            menu.add(0, 4, 10, R.string.upload_telegram)
+            menu.add(0, 7, 11, R.string.delete_device)
+            menu.add(0, 8, 12, R.string.delete_also_telegram)
             setOnMenuItemClickListener { mi ->
                 when (mi.itemId) {
                     10 -> startLocalSelection(item, siblings)
                     1 -> { togglePin(item.id); showTab(tab) }
                     2 -> addToAlbumDialog(item)
                     3 -> share(item)
+                    11 -> localImageAction(item) { uri, name, mime, _, _ ->
+                        launchEditor(uri, name, mime)
+                    }
+                    12 -> localImageAction(item) { _, name, _, copyUri, _ ->
+                        copyToClipboard(copyUri, name)
+                    }
+                    13 -> localImageAction(item) { uri, name, _, _, isLocal ->
+                        showOnMap(uri, name, isLocal)
+                    }
+                    14 -> localImageAction(item) { uri, name, mime, _, _ ->
+                        resizeDialog(uri, name, mime)
+                    }
                     6 -> {
                         startLocalSelection(item, siblings)
                         encryptSelected()
@@ -916,6 +991,26 @@ class MainActivity : Activity() {
         actions.addView(selectionAction(getString(R.string.share)) { shareSelected() })
         actions.addView(selectionAction(getString(R.string.encrypt)) { encryptSelected() })
         actions.addView(selectionAction(getString(R.string.compress)) { compressSelected() })
+        actions.addView(selectionAction(getString(R.string.edit)) {
+            withSingleSelectedImage { uri, name, mime, _, _ ->
+                launchEditor(uri, name, mime)
+            }
+        })
+        actions.addView(selectionAction(getString(R.string.copy_clipboard)) {
+            withSingleSelectedImage { _, name, _, copyUri, _ ->
+                copyToClipboard(copyUri, name)
+            }
+        })
+        actions.addView(selectionAction(getString(R.string.show_on_map)) {
+            withSingleSelectedImage { uri, name, _, _, isLocal ->
+                showOnMap(uri, name, isLocal)
+            }
+        })
+        actions.addView(selectionAction(getString(R.string.resize)) {
+            withSingleSelectedImage { uri, name, mime, _, _ ->
+                resizeDialog(uri, name, mime)
+            }
+        })
         when (selKind) {
             0 -> {
                 actions.addView(selectionAction(getString(R.string.delete)) {
@@ -1223,6 +1318,443 @@ class MainActivity : Activity() {
                                 "\n\n" + details.take(12).joinToString("\n")
                         )
                         .setPositiveButton("OK", null)
+                        .show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    progress.dismiss()
+                    toast(e.message ?: e.toString())
+                }
+            }
+        }
+    }
+
+    // ---------- Editar, copiar, mapa y redimensionar (una imagen) ----------
+    // La misma hoja de selección sirve en Inicio, Local, Nube y
+    // álbumes. En Nube primero se descarga y descifra con progreso;
+    // los vídeos y la selección múltiple reciben un aviso claro.
+
+    private fun localImageAction(
+        item: MediaItem,
+        action: (Uri, String, String, Uri, Boolean) -> Unit
+    ) {
+        if (item.isVideo) {
+            toast(getString(R.string.action_video_not_image))
+            return
+        }
+        action(item.uri, item.name, item.mimeType, item.uri, true)
+    }
+
+    private fun withSingleSelectedImage(
+        action: (Uri, String, String, Uri, Boolean) -> Unit
+    ) {
+        if (selectedCount() != 1) {
+            toast(getString(R.string.action_one_image))
+            return
+        }
+        if (selKind == 0) {
+            val item = selectedLocalItems().firstOrNull()
+            if (item == null) {
+                toast(getString(R.string.action_one_image))
+                return
+            }
+            if (item.isVideo) {
+                toast(getString(R.string.action_video_not_image))
+                return
+            }
+            clearSelection()
+            action(item.uri, item.name, item.mimeType, item.uri, true)
+            return
+        }
+        val storage = selStorage
+        val item = selCloud.values.firstOrNull()
+        if (storage == null || item == null) {
+            toast(getString(R.string.action_one_image))
+            return
+        }
+        val isVideo = item.telegram?.isVideo == true || item.webdav?.isVideo == true
+        if (isVideo) {
+            toast(getString(R.string.action_video_not_image))
+            return
+        }
+        val name = item.telegram?.name ?: item.webdav?.name ?: ""
+        val mime = item.telegram?.mimeType ?: item.webdav?.mimeType ?: "image/*"
+        clearSelection()
+        val progress = AlertDialog.Builder(this)
+            .setTitle(name)
+            .setMessage(
+                getString(
+                    if (storage.isTelegram) R.string.tg_downloading
+                    else R.string.webdav_downloading
+                )
+            )
+            .setCancelable(false)
+            .create()
+        progress.show()
+        Executors.newSingleThreadExecutor().execute {
+            try {
+                val file = when {
+                    item.telegram != null -> TelegramService.downloadEntry(
+                        this, item.telegram
+                    ) { received, total ->
+                        runOnUiThread {
+                            progress.setMessage(
+                                getString(R.string.tg_downloading) + " " +
+                                    formatSize(received) +
+                                    if (total > 0) " / " + formatSize(total) else ""
+                            )
+                        }
+                    }
+                    item.webdav != null -> WebDavService.downloadEntry(
+                        this, storage, item.webdav
+                    ) { received ->
+                        runOnUiThread {
+                            progress.setMessage(
+                                getString(R.string.webdav_downloading) + " " +
+                                    formatSize(received) +
+                                    if (item.webdav.size > 0) {
+                                        " / " + formatSize(item.webdav.size)
+                                    } else {
+                                        ""
+                                    }
+                            )
+                        }
+                    }
+                    else -> throw Exception(getString(R.string.error_open))
+                }
+                runOnUiThread {
+                    progress.dismiss()
+                    action(
+                        Uri.fromFile(file), name, mime,
+                        ShareProvider.uriFor(file), false
+                    )
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    progress.dismiss()
+                    toast(e.message ?: e.toString())
+                }
+            }
+        }
+    }
+
+    private fun launchEditor(uri: Uri, name: String, mime: String) {
+        startActivityForResult(
+            Intent(this, ImageEditorActivity::class.java).apply {
+                putExtra(ImageEditorActivity.EXTRA_URI, uri.toString())
+                putExtra(ImageEditorActivity.EXTRA_NAME, name)
+                putExtra(ImageEditorActivity.EXTRA_MIME, mime)
+            },
+            90
+        )
+    }
+
+    private fun copyToClipboard(uri: Uri, name: String) {
+        try {
+            val clipboard = getSystemService(ClipboardManager::class.java)
+            clipboard.setPrimaryClip(ClipData.newUri(contentResolver, name, uri))
+            toast(getString(R.string.copied_clipboard))
+        } catch (e: Exception) {
+            toast(getString(R.string.copy_failed))
+        }
+    }
+
+    // Mostrar en el mapa: coordenadas GPS del EXIF y geo: para la
+    // aplicación de mapas del usuario. En local Android oculta la
+    // ubicación sin el permiso ACCESS_MEDIA_LOCATION, así que se pide
+    // en el momento y se reintenta al aceptarlo.
+    private fun showOnMap(uri: Uri, name: String, isLocal: Boolean) {
+        if (isLocal && Build.VERSION.SDK_INT >= 29 &&
+            checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingMapUri = uri
+            pendingMapName = name
+            requestPermissions(
+                arrayOf(Manifest.permission.ACCESS_MEDIA_LOCATION), 91
+            )
+            return
+        }
+        Executors.newSingleThreadExecutor().execute {
+            val readUri = if (isLocal && Build.VERSION.SDK_INT >= 29) {
+                try {
+                    MediaStore.setRequireOriginal(uri)
+                } catch (e: Exception) {
+                    uri
+                }
+            } else {
+                uri
+            }
+            val latLong = ImageEditSupport.exifLatLong {
+                contentResolver.openInputStream(readUri)
+            }
+            runOnUiThread {
+                if (latLong == null) {
+                    AlertDialog.Builder(this)
+                        .setTitle(R.string.show_on_map)
+                        .setMessage(
+                            if (isLocal) R.string.map_no_gps_permission
+                            else R.string.map_no_gps
+                        )
+                        .setPositiveButton("OK", null)
+                        .show()
+                    return@runOnUiThread
+                }
+                val lat = "%.6f".format(Locale.US, latLong.first)
+                val lon = "%.6f".format(Locale.US, latLong.second)
+                toast(getString(R.string.map_coordinates, lat, lon))
+                val label = Uri.encode(name.ifEmpty { "wdFotos" })
+                val geo = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("geo:$lat,$lon?q=$lat,$lon($label)")
+                )
+                try {
+                    startActivity(geo)
+                } catch (e: ActivityNotFoundException) {
+                    try {
+                        startActivity(
+                            Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse(
+                                    "https://www.google.com/maps/search/?api=1&query=$lat,$lon"
+                                )
+                            )
+                        )
+                    } catch (e2: Exception) {
+                        toast(getString(R.string.map_open_failed))
+                    }
+                }
+            }
+        }
+    }
+
+    // Redimensionar: ancho, alto y porcentaje sincronizados, con
+    // proporción opcional. Guarda una copia nueva en Pictures/wdFotos
+    // sin pisar el original y ofrece subirla.
+    private fun resizeDialog(uri: Uri, name: String, mime: String) {
+        val progress = AlertDialog.Builder(this)
+            .setTitle(R.string.resize_title)
+            .setMessage(R.string.editor_loading)
+            .setCancelable(false)
+            .create()
+        progress.show()
+        Executors.newSingleThreadExecutor().execute {
+            val size = try {
+                ImageEditSupport.orientedSize {
+                    contentResolver.openInputStream(uri)
+                }
+            } catch (e: Exception) {
+                null
+            }
+            runOnUiThread {
+                progress.dismiss()
+                if (size == null) {
+                    toast(getString(R.string.editor_open_error))
+                } else {
+                    showResizeDialog(uri, name, mime, size.first, size.second)
+                }
+            }
+        }
+    }
+
+    private fun showResizeDialog(
+        uri: Uri, name: String, mime: String, srcW: Int, srcH: Int
+    ) {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        column.addView(text(
+            getString(R.string.resize_current, srcW, srcH), 14f, C.onVariant
+        ))
+        fun numberField(labelRes: Int, initial: String, decimal: Boolean): EditText {
+            column.addView(text(getString(labelRes), 13f, C.onVariant).apply {
+                setPadding(0, dp(12), 0, 0)
+            })
+            val field = EditText(this).apply {
+                setText(initial)
+                inputType = InputType.TYPE_CLASS_NUMBER or
+                    if (decimal) InputType.TYPE_NUMBER_FLAG_DECIMAL else 0
+                setTextColor(C.onSurface)
+                selectAll()
+            }
+            column.addView(field)
+            return field
+        }
+        val widthField = numberField(R.string.resize_width, srcW.toString(), false)
+        val heightField = numberField(R.string.resize_height, srcH.toString(), false)
+        val percentField = numberField(R.string.resize_percent, "100", true)
+        val keepRatio = Switch(this).apply {
+            text = getString(R.string.resize_keep_ratio)
+            isChecked = true
+            setTextColor(C.onSurface)
+            setPadding(0, dp(12), 0, 0)
+        }
+        column.addView(keepRatio)
+        val presets = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        column.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(presets)
+        })
+
+        var updating = false
+        fun setFields(width: Int, height: Int, percent: Double) {
+            updating = true
+            widthField.setText(width.toString())
+            heightField.setText(height.toString())
+            percentField.setText(
+                if (percent == percent.toLong().toDouble()) {
+                    percent.toLong().toString()
+                } else {
+                    "%.1f".format(Locale.US, percent)
+                }
+            )
+            updating = false
+        }
+        fun watcher(onChange: (String) -> Unit) = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                if (!updating) onChange(s?.toString() ?: "")
+            }
+        }
+        widthField.addTextChangedListener(watcher { value ->
+            val width = value.toIntOrNull() ?: return@watcher
+            if (width <= 0) return@watcher
+            val percent = width * 100.0 / srcW
+            val height = if (keepRatio.isChecked) {
+                (srcH * percent / 100.0).toInt().coerceAtLeast(1)
+            } else {
+                heightField.text.toString().toIntOrNull() ?: srcH
+            }
+            setFields(width, height, percent)
+        })
+        heightField.addTextChangedListener(watcher { value ->
+            val height = value.toIntOrNull() ?: return@watcher
+            if (height <= 0) return@watcher
+            val percent = height * 100.0 / srcH
+            val width = if (keepRatio.isChecked) {
+                (srcW * percent / 100.0).toInt().coerceAtLeast(1)
+            } else {
+                widthField.text.toString().toIntOrNull() ?: srcW
+            }
+            setFields(width, height, percent)
+        })
+        percentField.addTextChangedListener(watcher { value ->
+            val percent = value.replace(',', '.').toDoubleOrNull() ?: return@watcher
+            if (percent <= 0) return@watcher
+            setFields(
+                (srcW * percent / 100.0).toInt().coerceAtLeast(1),
+                (srcH * percent / 100.0).toInt().coerceAtLeast(1),
+                percent
+            )
+        })
+        for (preset in listOf(25, 50, 75, 100, 200)) {
+            presets.addView(selectionAction("$preset%") {
+                setFields(
+                    (srcW * preset / 100.0).toInt().coerceAtLeast(1),
+                    (srcH * preset / 100.0).toInt().coerceAtLeast(1),
+                    preset.toDouble()
+                )
+            })
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.resize_title)
+            .setView(ScrollView(this).apply { addView(column) })
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.resize_save_copy, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val width = widthField.text.toString().toIntOrNull() ?: 0
+                val height = heightField.text.toString().toIntOrNull() ?: 0
+                if (width !in 1..12000 || height !in 1..12000 ||
+                    width.toLong() * height.toLong() > 50_000_000L
+                ) {
+                    toast(getString(R.string.resize_invalid))
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                runResize(uri, name, mime, srcW, srcH, width, height)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun runResize(
+        uri: Uri, name: String, mime: String,
+        srcW: Int, srcH: Int, width: Int, height: Int
+    ) {
+        val progress = AlertDialog.Builder(this)
+            .setTitle(R.string.resize_title)
+            .setMessage(R.string.resize_working)
+            .setCancelable(false)
+            .create()
+        progress.show()
+        Executors.newSingleThreadExecutor().execute {
+            try {
+                val bitmap = ImageEditSupport.decodeForResize(
+                    { contentResolver.openInputStream(uri) }, width, height
+                ) ?: throw Exception(getString(R.string.editor_open_error))
+                val preferPng = mime == "image/png" ||
+                    name.lowercase().endsWith(".png")
+                val saved = try {
+                    ImageEditSupport.saveCopy(
+                        this, name, "redimensionada_${width}x$height",
+                        bitmap, preferPng
+                    )
+                } finally {
+                    bitmap.recycle()
+                }
+                runOnUiThread {
+                    progress.dismiss()
+                    loadGallery()
+                    val options = arrayOf(
+                        getString(R.string.editor_upload_selected),
+                        getString(R.string.editor_upload_telegram),
+                        getString(R.string.editor_close)
+                    )
+                    AlertDialog.Builder(this)
+                        .setTitle(R.string.resize_done_title)
+                        .setView(ScrollView(this).apply {
+                            addView(text(
+                                getString(
+                                    R.string.resize_done, saved.name,
+                                    srcW, srcH, saved.width, saved.height,
+                                    formatSize(saved.sizeBytes)
+                                ), 15f
+                            ).apply {
+                                setPadding(dp(22), dp(14), dp(22), dp(6))
+                            })
+                        })
+                        .setItems(options) { _, which ->
+                            if (which == 2) return@setItems
+                            val item = MediaItem(
+                                id = try {
+                                    android.content.ContentUris.parseId(saved.uri)
+                                } catch (e: Exception) {
+                                    -System.currentTimeMillis()
+                                },
+                                uri = saved.uri,
+                                name = saved.name,
+                                isVideo = false,
+                                dateAdded = System.currentTimeMillis() / 1000,
+                                sizeBytes = saved.sizeBytes,
+                                durationMs = 0,
+                                mimeType = saved.mimeType,
+                                bucket = "wdFotos"
+                            )
+                            if (which == 1) {
+                                uploadToTelegram(listOf(item), onlyNew = false)
+                            } else {
+                                uploadToSelectedCloud(listOf(item), onlyNew = false)
+                            }
+                        }
+                        .setCancelable(false)
                         .show()
                 }
             } catch (e: Exception) {
@@ -4025,14 +4557,18 @@ class MainActivity : Activity() {
         PopupMenu(this, anchor).apply {
             menu.add(0, 1, 0, R.string.select)
             menu.add(0, 2, 1, R.string.share)
-            menu.add(0, 3, 2, R.string.encrypt)
+            menu.add(0, 6, 2, R.string.edit)
+            menu.add(0, 7, 3, R.string.copy_clipboard)
+            menu.add(0, 8, 4, R.string.show_on_map)
+            menu.add(0, 9, 5, R.string.resize)
+            menu.add(0, 3, 6, R.string.encrypt)
             menu.add(
-                0, 4, 3,
+                0, 4, 7,
                 if (storage.isTelegram) R.string.delete_from_telegram
                 else R.string.delete_from_webdav
             )
             if (!storage.isTelegram) {
-                menu.add(0, 5, 4, R.string.delete_also_telegram)
+                menu.add(0, 5, 8, R.string.delete_also_telegram)
             }
             setOnMenuItemClickListener { mi ->
                 when (mi.itemId) {
@@ -4044,6 +4580,30 @@ class MainActivity : Activity() {
                     3 -> {
                         startCloudSelection(storage, item, siblings)
                         encryptSelected()
+                    }
+                    6 -> {
+                        startCloudSelection(storage, item, siblings)
+                        withSingleSelectedImage { uri, name, mime, _, _ ->
+                            launchEditor(uri, name, mime)
+                        }
+                    }
+                    7 -> {
+                        startCloudSelection(storage, item, siblings)
+                        withSingleSelectedImage { _, name, _, copyUri, _ ->
+                            copyToClipboard(copyUri, name)
+                        }
+                    }
+                    8 -> {
+                        startCloudSelection(storage, item, siblings)
+                        withSingleSelectedImage { uri, name, _, _, isLocal ->
+                            showOnMap(uri, name, isLocal)
+                        }
+                    }
+                    9 -> {
+                        startCloudSelection(storage, item, siblings)
+                        withSingleSelectedImage { uri, name, mime, _, _ ->
+                            resizeDialog(uri, name, mime)
+                        }
                     }
                     4 -> {
                         startCloudSelection(storage, item, siblings)

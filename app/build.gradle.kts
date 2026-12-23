@@ -10,8 +10,8 @@ android {
     applicationId = "com.wdfotos.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 13
-    versionName = "0.7.4"
+    versionCode = 14
+    versionName = "0.7.5"
 
     ndk { abiFilters += "arm64-v8a" }
     resourceConfigurations += listOf("es", "en")
