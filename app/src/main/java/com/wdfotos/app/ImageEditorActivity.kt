@@ -480,7 +480,7 @@ class ImageEditorActivity : Activity() {
         setPadding(dp(14), dp(9), dp(14), dp(9))
         isClickable = true
         focusable(this)
-        setOnClickListener { onClick(this) }
+        setOnClickListener { onClick() }
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
