@@ -193,7 +193,7 @@ class ViewerActivity : Activity() {
             setPadding(dp(10), dp(10), dp(10), dp(10))
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
             isClickable = true
-            setOnClickListener { toggleInfo() }
+            setOnClickListener { showProperties() }
         })
         header.addView(ImageView(this).apply {
             setImageResource(R.drawable.ic_share)
@@ -405,6 +405,8 @@ class ViewerActivity : Activity() {
         PopupMenu(this, anchor).apply {
             menu.add(0, 1, 0, R.string.edit)
             menu.add(0, 2, 1, R.string.resize)
+            menu.add(0, 3, 2, R.string.properties)
+            menu.add(0, 4, 3, R.string.delete_exif)
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     1 -> withCurrentImageFile { uri, page ->
@@ -441,6 +443,10 @@ class ViewerActivity : Activity() {
                     }
                     2 -> withCurrentImageFile { uri, page ->
                         resizeCurrent(uri, page)
+                    }
+                    3 -> showProperties()
+                    4 -> withCurrentImageFile { uri, page ->
+                        confirmDeleteExif(uri, page)
                     }
                 }
                 true
@@ -495,6 +501,116 @@ class ViewerActivity : Activity() {
         }
     }
 
+    // Ventana Propiedades como en wdgallery: datos del archivo y
+    // EXIF completos, con Eliminar el EXIF dentro.
+    private fun showProperties() {
+        val page = currentPages().getOrNull(index) ?: return
+        if (page.isVideo || page.mime.startsWith("video/")) {
+            toggleInfo()
+            return
+        }
+        withCurrentImageFile { uri, current ->
+            statusText.text = getString(R.string.editor_loading)
+            statusText.visibility = View.VISIBLE
+            Executors.newSingleThreadExecutor().execute {
+                try {
+                    val extra = ArrayList<Pair<String, String>>()
+                    if (current.cloud.isNotEmpty()) {
+                        extra.add("Nube" to current.cloud)
+                    }
+                    if (current.dateSeconds > 0) {
+                        extra.add(
+                            "Fecha" to SimpleDateFormat(
+                                "dd/MM/yyyy HH:mm", Locale.getDefault()
+                            ).format(Date(current.dateSeconds * 1000))
+                        )
+                    }
+                    if (current.info.isNotEmpty()) {
+                        extra.add("Datos" to current.info)
+                    }
+                    val props = ImageEditSupport.properties(
+                        this, uri, current.name, current.mime,
+                        current.size, extra
+                    )
+                    runOnUiThread {
+                        statusText.visibility = View.GONE
+                        val text = props.lines.joinToString("\n") {
+                            it.first + ": " + it.second
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle(R.string.properties)
+                            .setView(ScrollView(this).apply {
+                                addView(TextView(this@ViewerActivity).apply {
+                                    this.text = text
+                                    textSize = 15f
+                                    setTextIsSelectable(true)
+                                    setPadding(dp(22), dp(14), dp(22), dp(8))
+                                })
+                            })
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .setPositiveButton(R.string.delete_exif) { _, _ ->
+                                confirmDeleteExif(uri, current)
+                            }
+                            .show()
+                    }
+                } catch (e: Throwable) {
+                    runOnUiThread {
+                        statusText.visibility = View.GONE
+                        Toast.makeText(
+                            this, e.message ?: getString(R.string.editor_open_error),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun confirmDeleteExif(uri: Uri, page: ViewerPage) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.delete_exif)
+            .setMessage(R.string.delete_exif_message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.delete_exif) { _, _ ->
+                statusText.text = getString(R.string.delete_exif_working)
+                statusText.visibility = View.VISIBLE
+                Executors.newSingleThreadExecutor().execute {
+                    try {
+                        val saved = ImageEditSupport.stripExif(
+                            this, uri, page.name, page.mime
+                        )
+                        runOnUiThread {
+                            statusText.visibility = View.GONE
+                            pages = pages.mapIndexed { i, p ->
+                                if (i == index) {
+                                    p.copy(
+                                        uri = saved.uri.toString(),
+                                        name = saved.name,
+                                        size = saved.sizeBytes,
+                                        mime = saved.mimeType
+                                    )
+                                } else p
+                            }
+                            Toast.makeText(
+                                this, R.string.delete_exif_done, Toast.LENGTH_LONG
+                            ).show()
+                            render()
+                        }
+                    } catch (e: Throwable) {
+                        runOnUiThread {
+                            statusText.visibility = View.GONE
+                            Toast.makeText(
+                                this,
+                                e.message ?: getString(R.string.editor_open_error),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
+            }
+            .show()
+    }
+
     private fun rotateCurrent(degrees: Int) {
         withCurrentImageFile { uri, page ->
             statusText.text = getString(R.string.resize_working)
@@ -502,7 +618,7 @@ class ViewerActivity : Activity() {
             Executors.newSingleThreadExecutor().execute {
                 try {
                     val source = ImageEditSupport.decodeOriented(
-                        { contentResolver.openInputStream(uri) }, 8192
+                        this, uri, page.name, 4096
                     ) ?: throw Exception(getString(R.string.editor_open_error))
                     val matrix = Matrix().apply { postRotate(degrees.toFloat()) }
                     val rotated = android.graphics.Bitmap.createBitmap(
@@ -561,9 +677,7 @@ class ViewerActivity : Activity() {
         statusText.visibility = View.VISIBLE
         Executors.newSingleThreadExecutor().execute {
             val size = try {
-                ImageEditSupport.orientedSize {
-                    contentResolver.openInputStream(uri)
-                }
+                ImageEditSupport.orientedSize(this, uri, page.name)
             } catch (e: Exception) {
                 null
             }
@@ -684,7 +798,7 @@ class ViewerActivity : Activity() {
         Executors.newSingleThreadExecutor().execute {
             try {
                 val bitmap = ImageEditSupport.decodeForResize(
-                    { contentResolver.openInputStream(uri) }, width, height
+                    this, uri, page.name, width, height
                 ) ?: throw Exception(getString(R.string.editor_open_error))
                 val preferPng = page.mime == "image/png" ||
                     page.name.lowercase().endsWith(".png")

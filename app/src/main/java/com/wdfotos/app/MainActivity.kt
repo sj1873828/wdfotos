@@ -769,6 +769,8 @@ class MainActivity : Activity() {
             menu.add(0, 12, 5, R.string.copy_clipboard)
             menu.add(0, 13, 6, R.string.show_on_map)
             menu.add(0, 14, 7, R.string.resize)
+            menu.add(0, 15, 8, R.string.properties)
+            menu.add(0, 16, 9, R.string.delete_exif)
             menu.add(0, 6, 8, R.string.encrypt)
             menu.add(0, 5, 9, R.string.upload_cloud)
             menu.add(0, 4, 10, R.string.upload_telegram)
@@ -791,6 +793,12 @@ class MainActivity : Activity() {
                     }
                     14 -> localImageAction(item) { uri, name, mime, _, _ ->
                         resizeDialog(uri, name, mime)
+                    }
+                    15 -> localImageAction(item) { uri, name, mime, _, _ ->
+                        propertiesDialog(uri, name, mime, item.sizeBytes)
+                    }
+                    16 -> localImageAction(item) { uri, name, mime, _, _ ->
+                        confirmDeleteExif(uri, name, mime)
                     }
                     6 -> {
                         startLocalSelection(item, siblings)
@@ -1011,6 +1019,16 @@ class MainActivity : Activity() {
         actions.addView(selectionAction(getString(R.string.resize)) {
             withSingleSelectedImage { uri, name, mime, _, _ ->
                 resizeDialog(uri, name, mime)
+            }
+        })
+        actions.addView(selectionAction(getString(R.string.properties)) {
+            withSingleSelectedImage { uri, name, mime, _, _ ->
+                propertiesDialog(uri, name, mime, 0L)
+            }
+        })
+        actions.addView(selectionAction(getString(R.string.delete_exif)) {
+            withSingleSelectedImage { uri, name, mime, _, _ ->
+                confirmDeleteExif(uri, name, mime)
             }
         })
         when (selKind) {
@@ -1541,6 +1559,85 @@ class MainActivity : Activity() {
         }
     }
 
+    // Ventana Propiedades como en wdgallery, con Eliminar el EXIF.
+    private fun propertiesDialog(uri: Uri, name: String, mime: String, size: Long) {
+        val progress = AlertDialog.Builder(this)
+            .setTitle(R.string.properties)
+            .setMessage(R.string.editor_loading)
+            .setCancelable(false)
+            .create()
+        progress.show()
+        Executors.newSingleThreadExecutor().execute {
+            try {
+                val props = ImageEditSupport.properties(this, uri, name, mime, size)
+                runOnUiThread {
+                    progress.dismiss()
+                    AlertDialog.Builder(this)
+                        .setTitle(R.string.properties)
+                        .setView(ScrollView(this).apply {
+                            addView(text(
+                                props.lines.joinToString("\n") {
+                                    it.first + ": " + it.second
+                                }, 15f
+                            ).apply {
+                                setTextIsSelectable(true)
+                                setPadding(dp(22), dp(14), dp(22), dp(8))
+                            })
+                        })
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .setPositiveButton(R.string.delete_exif) { _, _ ->
+                            confirmDeleteExif(uri, name, mime)
+                        }
+                        .show()
+                }
+            } catch (e: Throwable) {
+                runOnUiThread {
+                    progress.dismiss()
+                    toast(e.message ?: getString(R.string.editor_open_error))
+                }
+            }
+        }
+    }
+
+    private fun confirmDeleteExif(uri: Uri, name: String, mime: String) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.delete_exif)
+            .setMessage(R.string.delete_exif_message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.delete_exif) { _, _ ->
+                val progress = AlertDialog.Builder(this)
+                    .setTitle(R.string.delete_exif)
+                    .setMessage(R.string.delete_exif_working)
+                    .setCancelable(false)
+                    .create()
+                progress.show()
+                Executors.newSingleThreadExecutor().execute {
+                    try {
+                        val saved = ImageEditSupport.stripExif(this, uri, name, mime)
+                        runOnUiThread {
+                            progress.dismiss()
+                            clearSelection()
+                            loadGallery()
+                            AlertDialog.Builder(this)
+                                .setTitle(R.string.delete_exif)
+                                .setMessage(
+                                    getString(R.string.delete_exif_done) + "\n" +
+                                        saved.name + " · " + formatSize(saved.sizeBytes)
+                                )
+                                .setPositiveButton("OK", null)
+                                .show()
+                        }
+                    } catch (e: Throwable) {
+                        runOnUiThread {
+                            progress.dismiss()
+                            toast(e.message ?: getString(R.string.editor_open_error))
+                        }
+                    }
+                }
+            }
+            .show()
+    }
+
     // Redimensionar: ancho, alto y porcentaje sincronizados, con
     // proporción opcional. Guarda una copia nueva en Pictures/wdFotos
     // sin pisar el original y ofrece subirla.
@@ -1553,9 +1650,7 @@ class MainActivity : Activity() {
         progress.show()
         Executors.newSingleThreadExecutor().execute {
             val size = try {
-                ImageEditSupport.orientedSize {
-                    contentResolver.openInputStream(uri)
-                }
+                ImageEditSupport.orientedSize(this, uri, name)
             } catch (e: Exception) {
                 null
             }
@@ -1711,7 +1806,7 @@ class MainActivity : Activity() {
         Executors.newSingleThreadExecutor().execute {
             try {
                 val bitmap = ImageEditSupport.decodeForResize(
-                    { contentResolver.openInputStream(uri) }, width, height
+                    this, uri, name, width, height
                 ) ?: throw Exception(getString(R.string.editor_open_error))
                 val preferPng = mime == "image/png" ||
                     name.lowercase().endsWith(".png")
@@ -4574,6 +4669,8 @@ class MainActivity : Activity() {
             menu.add(0, 7, 3, R.string.copy_clipboard)
             menu.add(0, 8, 4, R.string.show_on_map)
             menu.add(0, 9, 5, R.string.resize)
+            menu.add(0, 10, 6, R.string.properties)
+            menu.add(0, 11, 7, R.string.delete_exif)
             menu.add(0, 3, 6, R.string.encrypt)
             menu.add(
                 0, 4, 7,
@@ -4620,6 +4717,20 @@ class MainActivity : Activity() {
                         startCloudSelection(storage, item, siblings)
                         withSingleSelectedImage { uri, name, mime, _, _ ->
                             resizeDialog(uri, name, mime)
+                        }
+                    }
+                    10 -> {
+                        clearSelection()
+                        startCloudSelection(storage, item, siblings)
+                        withSingleSelectedImage { uri, name, mime, _, _ ->
+                            propertiesDialog(uri, name, mime, 0L)
+                        }
+                    }
+                    11 -> {
+                        clearSelection()
+                        startCloudSelection(storage, item, siblings)
+                        withSingleSelectedImage { uri, name, mime, _, _ ->
+                            confirmDeleteExif(uri, name, mime)
                         }
                     }
                     4 -> {

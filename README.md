@@ -200,6 +200,20 @@ como descarga pública `apk-latest`. En local: JDK 17 y
   comprueba que el archivo descargado existe, se borra la copia local
   caducada y se vuelve a descargar, el visor decodifica el archivo
   local directamente y los errores ya no muestran rutas internas.
+- 0.7.7: Rotar, Editar y Redimensionar ya abren la imagen de forma
+  robusta en Local y Nube: el origen se copia una sola vez a caché
+  propia, se decodifica desde archivo con muestreo e ImageDecoder de
+  respaldo (HEIC/AVIF/WebP según Android), reintentos a menor tamaño
+  si falta memoria y orientación EXIF aplicada; el editor carga a
+  2048 px y rotar a 4096 px en vez de cargar la foto entera.
+  Información muestra la ventana Propiedades estilo wdgallery
+  (archivo, tamaño, tipo, resolución, nube/fecha y EXIF completo:
+  cámara, objetivo, exposición, apertura, ISO, focal, GPS y altitud
+  si están) desde selección, menús y visor. Nueva opción Eliminar
+  el EXIF en selección, menús, visor y dentro de Propiedades: crea
+  copia limpia en `Pictures/wdFotos` sin EXIF/GPS/comentarios, sin
+  recomprimir JPEG/PNG/WebP cuando la orientación lo permite y sin
+  tocar el original.
 - 0.7.6: Editar y Redimensionar corregidos en selección (Local y
   Nube) y en el visor de imagen: menú de tres puntos verticales
   arriba a la derecha con Editar y Redimensionar, e iconos arriba

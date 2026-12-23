@@ -60,7 +60,7 @@ class ImageEditorActivity : Activity() {
         const val UPLOAD_NONE = "none"
         const val UPLOAD_SELECTED = "selected"
         const val UPLOAD_TELEGRAM = "telegram"
-        private const val MAX_SIDE = 4096
+        private const val MAX_SIDE = 2048
         private const val MAX_UNDO = 10
     }
 
@@ -504,10 +504,8 @@ class ImageEditorActivity : Activity() {
         progress.show()
         Executors.newSingleThreadExecutor().execute {
             val loaded = try {
-                ImageEditSupport.decodeOriented(
-                    { contentResolver.openInputStream(uri) }, MAX_SIDE
-                )
-            } catch (e: Exception) {
+                ImageEditSupport.decodeOriented(this, uri, sourceName, MAX_SIDE)
+            } catch (e: Throwable) {
                 null
             }
             runOnUiThread {

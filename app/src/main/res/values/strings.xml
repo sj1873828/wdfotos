@@ -271,6 +271,11 @@ Los originales no se han borrado ni cambiado.</string>
     <string name="editor_save">Guardar</string>
     <string name="editor_saving">Guardando copia en Pictures/wdFotos…</string>
     <string name="editor_loading">Cargando imagen…</string>
+    <string name="properties">Propiedades</string>
+    <string name="delete_exif">Eliminar el EXIF</string>
+    <string name="delete_exif_message">Se creará una copia limpia en Pictures/wdFotos sin EXIF, GPS ni comentarios. El original no se toca.</string>
+    <string name="delete_exif_working">Eliminando los datos EXIF…</string>
+    <string name="delete_exif_done">Copia sin EXIF guardada en Pictures/wdFotos. El original no se ha cambiado.</string>
     <string name="editor_open_error">No se pudo abrir la imagen para editarla.</string>
     <string name="editor_filters">Filtros</string>
     <string name="editor_crop_rotate">Recortar/Girar</string>
