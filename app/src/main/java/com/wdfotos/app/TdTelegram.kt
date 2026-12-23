@@ -183,7 +183,7 @@ object TdTelegram {
                     "es",
                     "Android",
                     "",
-                    "0.7.1"
+                    "0.7.2"
                 )
             )
         } catch (e: Exception) {

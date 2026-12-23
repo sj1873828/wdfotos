@@ -200,6 +200,18 @@ como descarga pública `apk-latest`. En local: JDK 17 y
   comprueba que el archivo descargado existe, se borra la copia local
   caducada y se vuelve a descargar, el visor decodifica el archivo
   local directamente y los errores ya no muestran rutas internas.
+- 0.7.2: firma estable de la APK. Hasta la 0.7.1, Actions firmaba
+  cada compilación con una clave debug efímera distinta, así que
+  Android no dejaba instalar la siguiente versión como actualización.
+  Ahora la firma sale de los secretos de GitHub Actions
+  (`KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`),
+  la clave privada no entra en el repositorio y en CI la compilación
+  falla si faltan los secretos, en vez de firmar con debug. Huella
+  SHA-256 del certificado: `2e:be:94:2e:2e:7f:40:9d:34:fa:a6:b4:65:10:a8:27:9d:ab:c4:8d:c2:d1:19:5b:d3:cd:8c:ed:53:7a:83:33`.
+  Al cambiar de certificado hay que desinstalar una sola vez la
+  versión firmada con debug (exportando antes la copia `.wdfotos` e
+  importándola después); desde la primera APK con esta firma, las
+  siguientes se instalan encima como actualización.
 - 0.7.1: revisión profunda de abrir en Nube → Telegram. El mensaje
   se resuelve probando los candidatos de chat e id (cuenta, bot
   <<20, índice de pho o reconstruido) y el índice se corrige con la
